@@ -536,6 +536,8 @@ export default function NotesClient({ initialNotes: rawInitialNotes, isIndic, t 
     if (name.includes('adhyay 8')) return '/images/resources/posters/adhyay-8.webp';
     if (name.includes('adhyay 9')) return '/images/resources/posters/adhyay-9.webp';
     // Add more Adhyay images here as you create them!
+
+    if (name.includes('season 1')) return '/images/resources/posters/jain-ramayan-season-1.webp';
     return null;
   };
 
