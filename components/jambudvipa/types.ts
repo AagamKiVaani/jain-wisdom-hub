@@ -7,8 +7,10 @@ export type CameraPreset = {
   target: [number, number, number];
 };
 
-// 0 = Moon 1's parivāra, 1 = Moon 2's parivāra (180° opposite)
+// 0 = first twin (Moon 1 / Twin 1), 1 = 180° opposite twin (Moon 2 / Twin 2)
 export type MoonPair = 0 | 1;
+
+export type RahuKetuKind = "dinaRahu" | "parvaRahu" | "ketu";
 
 export type TrackTarget =
   | "none"
@@ -17,7 +19,8 @@ export type TrackTarget =
   | "moon1"
   | "moon2"
   | { kind: "nak"; index: number; pair: MoonPair }
-  | { kind: "graha"; index: number; pair: MoonPair };
+  | { kind: "graha"; index: number; pair: MoonPair }
+  | { kind: "rahuKetu"; rk: RahuKetuKind; pair: MoonPair };
 
 export type NakshatraTier = "A" | "J" | "M" | "U";
 
@@ -55,6 +58,51 @@ export type GrahaDef = {
   initOffsetRad: number; // Spread initial angles across [0, PI)
 };
 
+export type RahuKetuDef = {
+  rk: RahuKetuKind;
+  name: string;
+  role: string;
+  hostAltY: number;
+  pairPrefix: "☽" | "#";
+  pairName: "Moon" | "Twin";
+  diaLabel: string;
+  thicknessLabel: string;
+  material: string;
+  clearanceLabel: string;
+  speedLabel: string;
+  rimHex: number;
+  dotClass: string;
+  borderClass: string;
+};
+
+export type LunarPhaseInfo = {
+  displayTithi: number;
+  coveredKalas: number; // 0 (Purnima) .. 15 (Amavasya)
+  visibleKalas: number; // 16 (Purnima) .. 1 (Amavasya)
+  displayVisibleKalas: number; // Rounded integer 1..16
+  paksa: "Śukla" | "Kṛṣṇa";
+  label: string;
+};
+
+export type EclipseState = {
+  lunarCover: number; // 0..1 (Parva-Rahu occulting Candra)
+  solarCover: number; // 0..1 (Ketu occulting Surya)
+  lunarActive: boolean;
+  solarActive: boolean;
+  lunarDaysUntil: number;
+  solarDaysUntil: number;
+};
+
+export type RahuKetuPlacement = {
+  x: number;
+  topY: number; // Flat top deck Y (render-safe gap below host bottom)
+  centerY: number; // Visual center Y for camera targeting
+  z: number;
+  scale: number; // Radius in BU
+  hostAngle: number; // Orbital angle around Meru (host for Dina-Rahu; own angle for Parva-Rahu/Ketu)
+  cover: number; // 0..1 occultation fraction on host disc
+};
+
 export type SimState = {
   simHour48: number;
   yearDay: number;
@@ -67,6 +115,10 @@ export type SimState = {
   nakLeadRad: number;
   grahaLeadRads: number[];
   minorGrahaLeadRad: number;
+  // Continuous orbital lead of Parva-Rahu ahead of Moon 1 (advances +PI per 180 Tithis = 6 months)
+  parvaRahuLeadRad: number;
+  // Continuous orbital offset of Ketu relative to Sun 1 (advances -PI per 180 Tithis = 6 months)
+  ketuLeadRad: number;
   playing: boolean;
   speed: number;
   yearSim: boolean;
@@ -82,6 +134,7 @@ export type SimState = {
   showGrahas: boolean;
   showGrahaOrbits: boolean;
   showMinorGrahas: boolean;
+  showRahuKetu: boolean;
   fullBright: boolean;
   trueDiscScale: boolean;
   trackTarget: TrackTarget;

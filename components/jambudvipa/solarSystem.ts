@@ -10,7 +10,8 @@ export type SolarSystemController = {
     dt: number,
     showSuns: boolean,
     showOrbits: boolean,
-    trueDiscScale: boolean
+    trueDiscScale: boolean,
+    visMul?: number
   ) => void;
   dispose: () => void;
 };
@@ -264,7 +265,7 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
     kalasha.position.y = 0.54;
     holder.add(plinth, tier1, shikhara, kalasha);
 
-    // Per-Sun outer corona sprite (depthTest stays true so Meru naturally occludes a Sun behind it)
+    // Per-Sun outer corona sprite (depthTest stays true so Meru & Ketu naturally occlude it)
     const coronaMat = new THREE.SpriteMaterial({
       map: coronaTex,
       transparent: true,
@@ -310,7 +311,8 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
     dt: number,
     showSuns: boolean,
     showOrbits: boolean,
-    trueDiscScale: boolean
+    trueDiscScale: boolean,
+    visMul = 1.0
   ) => {
     elapsed += dt;
     shellMat.uniforms.uTime.value = elapsed;
@@ -318,10 +320,15 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
     sunsGroup.visible = showSuns;
     orbitsGroup.visible = showSuns && showOrbits;
 
+    const vis = THREE.MathUtils.clamp(visMul, 0, 1);
+    // Keep a delicate outer corona halo around Ketu's dark disc at solar totality without blowing it out
+    const closeGlowMul = 0.16 + 0.84 * vis;
+    const farGlowMul = 0.12 + 0.88 * vis;
+
     // Scale active Vithi ring in XZ while keeping Y locked at exact 0.800 BU (800 Y)
     activeVithiRing.scale.set(kin.solarR, 1.0, kin.solarR);
 
-    const updateOne = (sun: typeof sun1, pos: THREE.Vector3) => {
+    const updateOne = (sun: typeof sun1, pos: THREE.Vector3, angle: number) => {
       const dist = cameraPos.distanceTo(pos);
       // Capped at 0.68 BU in Auto Visible so the hemisphere bottom (0.80 - 0.68 = 0.12 BU) stays above ground/ocean
       const scale = trueDiscScale
@@ -330,17 +337,19 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
 
       // Anchor the lowest tip strictly at 800 Y (0.800 BU) in True 1:1 and in Auto close-up so it stays
       // flush on the Solar Vithi (zero shift on scale toggle) and above the 790 Y star plane.
-      // Smoothly drop back to 0 when zoomed out so lunarSystem's spire clearance and ground clearance hold.
       const closeMask = 1.0 - THREE.MathUtils.smoothstep(scale, 0.022, 0.055);
       const yOffset = trueDiscScale ? scale : scale * closeMask;
 
       sun.holder.position.set(pos.x, pos.y + yOffset, pos.z);
+      // Orbit-locked facing: leading side faces forward along clockwise pradaksina path,
+      // inner side stays toward Meru (eliminates apparent axial spin when tracking).
+      sun.holder.rotation.y = -angle;
       sun.holder.scale.setScalar(scale);
 
       if (trueDiscScale) {
         sun.corona.position.y = -0.35;
         sun.corona.scale.set(3.2, 3.2, 1);
-        sun.coronaMat.opacity = 0.65;
+        sun.coronaMat.opacity = 0.65 * closeGlowMul;
         sun.beacon.visible = false;
         return;
       }
@@ -356,8 +365,8 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       const localCorona = THREE.MathUtils.lerp(nearWorldCorona, farWorldCorona, farRatio) / scale;
       sun.corona.scale.set(localCorona, localCorona, 1);
       sun.coronaMat.opacity = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(0.28, 0.82, closeRatio),
-        0.96,
+        THREE.MathUtils.lerp(0.28, 0.82, closeRatio) * closeGlowMul,
+        0.96 * farGlowMul,
         farRatio
       );
 
@@ -367,14 +376,14 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
         const localBeacon = worldBeacon / scale;
         sun.beacon.visible = true;
         sun.beacon.scale.set(localBeacon, localBeacon, 1);
-        sun.beaconMat.opacity = farRatio * 0.95;
+        sun.beaconMat.opacity = farRatio * 0.95 * farGlowMul;
       } else {
         sun.beacon.visible = false;
       }
     };
 
-    updateOne(sun1, kin.sun1Pos);
-    updateOne(sun2, kin.sun2Pos);
+    updateOne(sun1, kin.sun1Pos, kin.sun1Angle);
+    updateOne(sun2, kin.sun2Pos, kin.sun2Angle);
   };
 
   const dispose = () => {

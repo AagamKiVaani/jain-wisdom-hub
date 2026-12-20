@@ -1,4 +1,11 @@
-import type { CameraPreset, GrahaDef, NakshatraDef, NakshatraTier } from "./types";
+import type {
+  CameraPreset,
+  GrahaDef,
+  NakshatraDef,
+  NakshatraTier,
+  RahuKetuDef,
+  RahuKetuKind,
+} from "./types";
 
 // =============================================================================
 // STRICT 1:1 DIGAMBAR AGAMA CONSTANTS (1.0 BU = 1,000 Pramana Yojanas)
@@ -117,7 +124,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     deckHex: 0xfef08a,
     rimHex: 0xeab308,
     dotClass: "bg-yellow-400",
-    borderClass: "border-yellow-400/55",
+    borderClass: "border-yellow-400/50",
     placeholderVithi: 3,
     gaganaSpeed: 1834.2,
     initOffsetRad: 0.38,
@@ -138,7 +145,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     deckHex: 0xffffff,
     rimHex: 0xcbd5e1,
     dotClass: "bg-slate-100",
-    borderClass: "border-slate-200/65",
+    borderClass: "border-slate-200/55",
     placeholderVithi: 6,
     gaganaSpeed: 1833.4,
     initOffsetRad: 0.92,
@@ -159,7 +166,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     deckHex: 0xfffbeb,
     rimHex: 0xe6d5a8,
     dotClass: "bg-amber-100",
-    borderClass: "border-amber-200/55",
+    borderClass: "border-amber-200/50",
     placeholderVithi: 9,
     gaganaSpeed: 1832.6,
     initOffsetRad: 1.28,
@@ -180,7 +187,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     deckHex: 0xfecaca,
     rimHex: 0xdc2626,
     dotClass: "bg-red-400",
-    borderClass: "border-red-400/55",
+    borderClass: "border-red-400/50",
     placeholderVithi: 12,
     gaganaSpeed: 1831.8,
     initOffsetRad: 2.05,
@@ -201,12 +208,88 @@ export const GRAHA_DATA: GrahaDef[] = [
     deckHex: 0xfbbf24,
     rimHex: 0xb45309,
     dotClass: "bg-amber-600",
-    borderClass: "border-amber-500/55",
+    borderClass: "border-amber-500/50",
     placeholderVithi: 14,
     gaganaSpeed: 1831.0,
     initOffsetRad: 2.65,
   },
 ];
+
+// Stage 4: Rahu (Dina-Rahu & Parva-Rahu) & Ketu (Arista) — Graha-class Vimanas
+// Strictly Digambar: TP 7.201-216, 7.275-277; TS 340; Harivamsapurana 6.17-18; Siddhantasaradipaka
+export const RAHU_TRUE_R = 0.96 / 1000 / 2; // < 1 Y (kincit-nyuna; HP 6.18: 1 Y) -> 0.00048 BU radius
+export const KETU_TRUE_R = RAHU_TRUE_R; // Identical dimensions per TP Part 3
+// Primary Tiloyapannatti reading: < 1/2 Y thickness -> exact 1:2 ardha-golakara hemisphere (height = radius)
+export const RAHU_KETU_THICKNESS_RATIO = 1.0;
+
+// Exact continuous orbital speeds derived from the canonical 6-synodic-month (180 Tithi) eclipse interval:
+// Sun - Moon = 62 khandas/Muhurta = PI per 30 Tithis -> PI per 180 Tithis = 62 / 6 = 31 / 3 khandas/Muhurta.
+export const ECLIPSE_CYCLE_TITHIS = 180; // 6 synodic months (6 x 30 Tithis)
+export const PARVA_RAHU_GAGANA_SPEED = 1768 + 31 / 3; // 1,778 1/3 -> overtakes Candra every 180 Tithis
+export const KETU_GAGANA_SPEED = 1830 - 31 / 3; // 1,819 2/3 -> met by Surya every 180 Tithis
+
+// Canonical Yuga Day 1 starts on Sravana Krsna 1 (Tithi 16, 15/16 kalas, Moon 1 in Abhijit, Vithi #1):
+// - Parva-Rahu starts 89 deg behind Moon 1 (271 deg) -> naturally meets Moon 1 after 89 Tithis (16 + 89 = 105, Purnima)
+// - Ketu starts 104 deg ahead of Sun 1 -> naturally meets Sun 1 after 104 Tithis (16 + 104 = 120, Amavasya)
+export const PARVA_RAHU_INIT_LEAD_RAD = (271 / 180) * Math.PI;
+export const KETU_INIT_LEAD_RAD = (104 / 180) * Math.PI;
+
+export const RAHU_KETU_LIST: RahuKetuDef[] = [
+  {
+    rk: "dinaRahu",
+    name: "Dina-Rāhu",
+    role: "Daily lunar phases (16 kalās · SE entry)",
+    hostAltY: 880,
+    pairPrefix: "☽",
+    pairName: "Moon",
+    diaLabel: "< 1 Y (kiñcit-nyūna)",
+    thicknessLabel: "< ½ Y (ardha-golākāra)*",
+    material: "Ariṣṭa-maṇi · Añjana-śyāma",
+    clearanceLabel: "4 pramāṇāṅgulas below Candra",
+    speedLabel: "Rides with Candra (1,768)",
+    rimHex: 0x64748b,
+    dotClass: "bg-slate-400",
+    borderClass: "border-slate-400/50",
+  },
+  {
+    rk: "parvaRahu",
+    name: "Parva-Rāhu",
+    role: "6-month lunar eclipse (Pūrṇimā)",
+    hostAltY: 880,
+    pairPrefix: "#",
+    pairName: "Twin",
+    diaLabel: "< 1 Y (kiñcit-nyūna)",
+    thicknessLabel: "< ½ Y (ardha-golākāra)*",
+    material: "Ariṣṭa-maṇi · Añjana-śyāma",
+    clearanceLabel: "4 pramāṇāṅgulas below Candra",
+    speedLabel: "1,778⅓ speed* (every 6 mo)",
+    rimHex: 0x7c3aed,
+    dotClass: "bg-violet-400",
+    borderClass: "border-violet-400/50",
+  },
+  {
+    rk: "ketu",
+    name: "Ketu (Ariṣṭa)",
+    role: "6-month solar eclipse (Amāvasyā)",
+    hostAltY: 800,
+    pairPrefix: "#",
+    pairName: "Twin",
+    diaLabel: "< 1 Y (kiñcit-nyūna)",
+    thicknessLabel: "< ½ Y (ardha-golākāra)*",
+    material: "Ariṣṭa-maṇi · Añjana-śyāma",
+    clearanceLabel: "4 pramāṇāṅgulas below Sūrya",
+    speedLabel: "1,819⅔ speed* (every 6 mo)",
+    rimHex: 0xb45309,
+    dotClass: "bg-amber-600",
+    borderClass: "border-amber-600/50",
+  },
+];
+
+export const RAHU_KETU_MAP: Record<RahuKetuKind, RahuKetuDef> = {
+  dinaRahu: RAHU_KETU_LIST[0],
+  parvaRahu: RAHU_KETU_LIST[1],
+  ketu: RAHU_KETU_LIST[2],
+};
 
 // Exact 5-Year Yuga Ratios (1,830 solar days = 62 synodic months = 67 sidereal months)
 export const SUN_GAGANA_SPEED = 1830;
@@ -222,7 +305,7 @@ export const SUN_AUTO_MAX_R = 0.68;
 export const KURU_GAJADANTA_CY = 36.82;
 export const KURU_GAJADANTA_R = 33.47;
 
-export const SPEED_OPTIONS = [0.1, 0.25, 0.5, 1, 3, 10, 30] as const;
+export const SPEED_OPTIONS = [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 3, 10, 30] as const;
 
 export const CAMERA_PRESETS: CameraPreset[] = [
   {

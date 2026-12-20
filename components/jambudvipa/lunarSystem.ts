@@ -19,7 +19,8 @@ export type LunarSystemController = {
     dt: number,
     showMoons: boolean,
     showOrbits: boolean,
-    trueDiscScale: boolean
+    trueDiscScale: boolean,
+    visMul?: number
   ) => void;
   dispose: () => void;
 };
@@ -282,7 +283,7 @@ export function createLunarSystem(scene: THREE.Scene): LunarSystemController {
     kalasha.position.y = 0.54;
     holder.add(plinth, tier1, shikhara, kalasha);
 
-    // Per-Moon soft cool outer corona (depthTest true so Meru naturally occludes a Moon behind it)
+    // Per-Moon soft cool outer corona (depthTest true so Meru & Rahu naturally occlude it)
     const coronaMat = new THREE.SpriteMaterial({
       map: coronaTex,
       transparent: true,
@@ -328,7 +329,8 @@ export function createLunarSystem(scene: THREE.Scene): LunarSystemController {
     dt: number,
     showMoons: boolean,
     showOrbits: boolean,
-    trueDiscScale: boolean
+    trueDiscScale: boolean,
+    visMul = 1.0
   ) => {
     elapsed += dt;
     shellMat.uniforms.uTime.value = elapsed;
@@ -336,10 +338,15 @@ export function createLunarSystem(scene: THREE.Scene): LunarSystemController {
     moonsGroup.visible = showMoons;
     orbitsGroup.visible = showMoons && showOrbits;
 
+    const vis = THREE.MathUtils.clamp(visMul, 0, 1);
+    // Keep additive glow crisp and subdued during Dina-Rahu/Parva-Rahu occultation
+    const closeGlowMul = 0.06 + 0.94 * vis;
+    const farGlowMul = 0.14 + 0.86 * vis;
+
     // Scale active Vithi ring in XZ while locking Y at exact 0.880 BU (880 Y)
     activeVithiRing.scale.set(kin.lunarR, 1.0, kin.lunarR);
 
-    const updateOne = (moon: typeof moon1, pos: THREE.Vector3) => {
+    const updateOne = (moon: typeof moon1, pos: THREE.Vector3, angle: number) => {
       const dist = cameraPos.distanceTo(pos);
       // Preserve exact 56:48 (7:6) Moon > Sun proportion in both Auto Visible & True 1:1 modes
       const sunAutoScale = THREE.MathUtils.clamp(dist * 0.0046, SUN_AUTO_MIN_R, SUN_AUTO_MAX_R);
@@ -354,12 +361,15 @@ export function createLunarSystem(scene: THREE.Scene): LunarSystemController {
         : Math.max(pos.y, sunSpireTop + 0.04 + sunAutoScale * 0.12);
 
       moon.holder.position.set(pos.x, baseY + scale, pos.z);
+      // Orbit-locked facing: leading side faces forward along clockwise pradaksina path,
+      // inner side stays toward Meru (eliminates apparent axial spin when tracking).
+      moon.holder.rotation.y = -angle;
       moon.holder.scale.setScalar(scale);
 
       if (trueDiscScale) {
         moon.corona.position.y = -0.35;
         moon.corona.scale.set(2.8, 2.8, 1);
-        moon.coronaMat.opacity = 0.52;
+        moon.coronaMat.opacity = 0.52 * closeGlowMul;
         moon.beacon.visible = false;
         return;
       }
@@ -374,8 +384,8 @@ export function createLunarSystem(scene: THREE.Scene): LunarSystemController {
       const localCorona = THREE.MathUtils.lerp(nearWorldCorona, farWorldCorona, farRatio) / scale;
       moon.corona.scale.set(localCorona, localCorona, 1);
       moon.coronaMat.opacity = THREE.MathUtils.lerp(
-        THREE.MathUtils.lerp(0.22, 0.68, closeRatio),
-        0.86,
+        THREE.MathUtils.lerp(0.22, 0.68, closeRatio) * closeGlowMul,
+        0.86 * farGlowMul,
         farRatio
       );
 
@@ -384,14 +394,14 @@ export function createLunarSystem(scene: THREE.Scene): LunarSystemController {
         const localBeacon = worldBeacon / scale;
         moon.beacon.visible = true;
         moon.beacon.scale.set(localBeacon, localBeacon, 1);
-        moon.beaconMat.opacity = farRatio * 0.88;
+        moon.beaconMat.opacity = farRatio * 0.88 * farGlowMul;
       } else {
         moon.beacon.visible = false;
       }
     };
 
-    updateOne(moon1, kin.moon1Pos);
-    updateOne(moon2, kin.moon2Pos);
+    updateOne(moon1, kin.moon1Pos, kin.moon1Angle);
+    updateOne(moon2, kin.moon2Pos, kin.moon2Angle);
   };
 
   const dispose = () => {

@@ -10,7 +10,8 @@ export type LightingController = {
     sunsActive: boolean,
     moon1Mul: number,
     moon2Mul: number,
-    fullBright: boolean
+    fullBright: boolean,
+    sunEclipseMul?: number
   ) => void;
   dispose: () => void;
 };
@@ -125,7 +126,7 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
           float s2Sea = 1.0 - smoothstep(0.0, seaReach, dS2);
           float sunOcean = pow(clamp(max(s1Sea, s2Sea), 0.0, 1.0), 2.1) * 0.44 * uSunActive;
 
-          // 2. Stage 2: Soft cool sitala moonlight from Moon 1 & Moon 2 (uMoon*Mul ready for Stage 4 Rahu)
+          // 2. Stage 2 & 4: Soft cool sitala moonlight from Moon 1 & Moon 2 (modulated by Dina/Parva-Rahu)
           float angM1 = acos(clamp(dot(pDir, uMoon1Dir), -1.0, 1.0));
           float angM2 = acos(clamp(dot(pDir, uMoon2Dir), -1.0, 1.0));
           float mSoftIn = max(0.30, 5.2 / rFade);
@@ -204,7 +205,8 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
     sunsActive: boolean,
     moon1Mul: number,
     moon2Mul: number,
-    fullBright: boolean
+    fullBright: boolean,
+    sunEclipseMul = 1.0
   ) => {
     uniforms.uSun1Pos.value.copy(kin.sun1Pos);
     uniforms.uSun2Pos.value.copy(kin.sun2Pos);
@@ -218,7 +220,10 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
 
     uniforms.uHalfDayRad.value = 2.0 * Math.asin(Math.min(1.0, kin.atapaR / 100.0));
     uniforms.uAtapaRadius.value = kin.atapaR;
-    uniforms.uSunActive.value = sunsActive ? 1.0 : 0.0;
+    // Stage 4: During Ketu's total solar eclipse, dim daylight wedge to eerie twilight (~8%)
+    uniforms.uSunActive.value = sunsActive
+      ? THREE.MathUtils.lerp(0.08, 1.0, THREE.MathUtils.clamp(sunEclipseMul, 0, 1))
+      : 0.0;
     uniforms.uMoon1Mul.value = moon1Mul;
     uniforms.uMoon2Mul.value = moon2Mul;
 

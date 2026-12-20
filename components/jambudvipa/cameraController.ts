@@ -5,23 +5,33 @@ import {
   GRAHA_AUTO_REF_MAX_R,
   GRAHA_AUTO_REF_MIN_R,
   GRAHA_DATA,
+  KETU_INIT_LEAD_RAD,
+  KETU_TRUE_R,
   MOON_TO_SUN_RATIO,
   MOON_TRUE_R,
   MOON_Y,
   NAKSHATRA_DATA,
   NAKSHATRA_TRUE_R,
   NAKSHATRA_Y,
+  PARVA_RAHU_INIT_LEAD_RAD,
+  RAHU_TRUE_R,
   SUN_AUTO_MAX_R,
   SUN_AUTO_MIN_R,
   SUN_TRUE_R,
   SUN_Y,
   TOTAL_GAGANA_KHANDAS,
 } from "./constants";
-import { computeGrahaBaseY, lunarVithiToRadius } from "./simulationClock";
+import {
+  computeGrahaBaseY,
+  computeRahuKetuPlacement,
+  lunarVithiToRadius,
+} from "./simulationClock";
 import type {
   CameraPreset,
   LunarKinematics,
   MoonPair,
+  RahuKetuKind,
+  RahuKetuPlacement,
   SolarKinematics,
   TrackTarget,
 } from "./types";
@@ -39,6 +49,13 @@ export type CameraController = {
     nakBaseAngle: number,
     grahaLeadRads: number[]
   ) => MoonPair;
+  getNearestRahuKetuPair: (
+    rk: RahuKetuKind,
+    sun1Angle: number,
+    unwrappedTithi: number,
+    parvaRahuLeadRad: number,
+    ketuLeadRad: number
+  ) => MoonPair;
   update: (
     kin: SolarKinematics,
     lunarKin: LunarKinematics,
@@ -46,7 +63,10 @@ export type CameraController = {
     trueDiscScale: boolean,
     nakBaseAngle?: number,
     dt?: number,
-    grahaLeadRads?: number[]
+    grahaLeadRads?: number[],
+    unwrappedTithi?: number,
+    parvaRahuLeadRad?: number,
+    ketuLeadRad?: number
   ) => number;
   dispose: () => void;
 };
@@ -90,6 +110,30 @@ function getOrbitBodyCloseOffY(kind: "nak" | "graha", index: number, trueScale: 
   return r * 0.6;
 }
 
+function getRahuKetuAnchor(
+  rk: RahuKetuKind,
+  pair: MoonPair,
+  kin: SolarKinematics,
+  lunarKin: LunarKinematics,
+  parvaRahuLeadRad: number,
+  ketuLeadRad: number
+): { x: number; y: number; z: number } {
+  if (rk === "dinaRahu") {
+    const p = pair === 0 ? lunarKin.moon1Pos : lunarKin.moon2Pos;
+    return { x: p.x, y: p.y, z: p.z };
+  }
+  const isKetu = rk === "ketu";
+  const r = isKetu ? kin.solarR : lunarKin.lunarR;
+  const a =
+    (isKetu ? kin.sun1Angle + ketuLeadRad : lunarKin.moon1Angle + parvaRahuLeadRad) +
+    pair * Math.PI;
+  return { x: r * Math.cos(a), y: isKetu ? SUN_Y : MOON_Y, z: r * Math.sin(a) };
+}
+
+function makeEmptyRkPlacement(): RahuKetuPlacement {
+  return { x: 0, topY: 0, centerY: 0, z: 0, scale: 0, hostAngle: 0, cover: 0 };
+}
+
 export function createCameraController(
   camera: THREE.PerspectiveCamera,
   domElement: HTMLElement,
@@ -128,6 +172,8 @@ export function createCameraController(
   const desiredCam = new THREE.Vector3();
   const desiredTarget = new THREE.Vector3();
   const startTargetOff = new THREE.Vector3();
+  const tmpRk = makeEmptyRkPlacement();
+  const tmpRkLand = makeEmptyRkPlacement();
 
   const orbitTravel = {
     active: false,
@@ -194,10 +240,37 @@ export function createCameraController(
     return d0 <= d1 ? 0 : 1;
   };
 
+  const getNearestRahuKetuPair = (
+    rk: RahuKetuKind,
+    sun1Angle: number,
+    unwrappedTithi: number,
+    parvaRahuLeadRad: number,
+    ketuLeadRad: number
+  ): MoonPair => {
+    const moon1Angle = sun1Angle - (unwrappedTithi / 30) * Math.PI;
+    const a0 =
+      rk === "dinaRahu"
+        ? moon1Angle
+        : rk === "parvaRahu"
+        ? moon1Angle + parvaRahuLeadRad
+        : sun1Angle + ketuLeadRad;
+    const a1 = a0 + Math.PI;
+    const d0 =
+      (midRingR * Math.cos(a0) - camera.position.x) ** 2 +
+      (midRingR * Math.sin(a0) - camera.position.z) ** 2;
+    const d1 =
+      (midRingR * Math.cos(a1) - camera.position.x) ** 2 +
+      (midRingR * Math.sin(a1) - camera.position.z) ** 2;
+    return d0 <= d1 ? 0 : 1;
+  };
+
   const isSameTrack = (a: TrackTarget, b: TrackTarget): boolean => {
     if (a === b) return true;
     if (typeof a === "object" && typeof b === "object") {
-      return a.kind === b.kind && a.index === b.index && a.pair === b.pair;
+      if (a.kind !== b.kind || a.pair !== b.pair) return false;
+      if (a.kind === "rahuKetu" && b.kind === "rahuKetu") return a.rk === b.rk;
+      if (a.kind === "nak" && b.kind === "nak") return a.index === b.index;
+      if (a.kind === "graha" && b.kind === "graha") return a.index === b.index;
     }
     return false;
   };
@@ -213,6 +286,18 @@ export function createCameraController(
       const g = GRAHA_DATA[target.index];
       const sizeRatio = g.trueR / NAKSHATRA_TRUE_R;
       return trueScale ? g.trueR / GRAHA_APPARENT_RATIO : 0.068 * sizeRatio;
+    }
+    if (typeof target === "object" && target.kind === "rahuKetu") {
+      const isKetu = target.rk === "ketu";
+      const ratio = isKetu
+        ? 0.16 / SUN_AUTO_MIN_R
+        : 0.185 / (SUN_AUTO_MIN_R * MOON_TO_SUN_RATIO);
+      const trueR = isKetu ? KETU_TRUE_R : RAHU_TRUE_R;
+      const autoR = isKetu
+        ? SUN_AUTO_MIN_R * (KETU_TRUE_R / SUN_TRUE_R)
+        : SUN_AUTO_MIN_R * MOON_TO_SUN_RATIO * (RAHU_TRUE_R / MOON_TRUE_R);
+      // Frame the full ardha-golakara hemisphere and nearby host cleanly with Auto <-> True 1:1 parity
+      return (trueScale ? trueR : autoR) * ratio * 1.18;
     }
     if (target === "moon1" || target === "moon2") {
       return trueScale ? 0.00331 : 0.185;
@@ -286,12 +371,16 @@ export function createCameraController(
     trueDiscScale: boolean,
     nakBaseAngle = 0,
     dt = 0.016,
-    grahaLeadRads: number[] = []
+    grahaLeadRads: number[] = [],
+    unwrappedTithi = 15,
+    parvaRahuLeadRad = PARVA_RAHU_INIT_LEAD_RAD,
+    ketuLeadRad = KETU_INIT_LEAD_RAD
   ): number => {
     let suppressDampingThisFrame = false;
     const isTracking = trackTarget !== "none";
     const isNak = typeof trackTarget === "object" && trackTarget.kind === "nak";
     const isGraha = typeof trackTarget === "object" && trackTarget.kind === "graha";
+    const isRahuKetu = typeof trackTarget === "object" && trackTarget.kind === "rahuKetu";
     const isOrbitBody = isNak || isGraha;
     const isMoon = trackTarget === "moon1" || trackTarget === "moon2";
 
@@ -302,12 +391,14 @@ export function createCameraController(
       : trueDiscScale
       ? isGraha
         ? 0.00025
+        : isRahuKetu
+        ? 0.00075
         : 0.0005
       : isGraha
       ? 0.009
       : isNak
       ? 0.016
-      : 0.048;
+      : 0.052;
 
     if (isTracking) {
       transition.active = false;
@@ -350,7 +441,12 @@ export function createCameraController(
           const nearOrbit =
             curTargetR >= 45 && camR >= 42 && Math.abs(camera.position.y - NAKSHATRA_Y) < 8;
 
-          if (typeof activeTrack === "object" && !scaleChanged && nearOrbit) {
+          if (
+            typeof activeTrack === "object" &&
+            (activeTrack.kind === "nak" || activeTrack.kind === "graha") &&
+            !scaleChanged &&
+            nearOrbit
+          ) {
             // Switch between Nakshatras, Grahas, or 180-deg twins along the shortest circular Vithi arc
             const wasMidFlight = orbitTravel.active;
             const curWorldAngle = wasMidFlight
@@ -442,6 +538,28 @@ export function createCameraController(
         destX = targetR * Math.cos(destAngle);
         destZ = targetR * Math.sin(destAngle);
         destBaseY = destAltY / 1000;
+      } else if (isRahuKetu) {
+        if (targetChanged) {
+          approaching = true;
+        }
+        computeRahuKetuPlacement(
+          trackTarget.rk,
+          trackTarget.pair,
+          kin,
+          lunarKin,
+          unwrappedTithi,
+          parvaRahuLeadRad,
+          ketuLeadRad,
+          camera.position.x,
+          camera.position.y,
+          camera.position.z,
+          trueDiscScale,
+          tmpRk
+        );
+        destX = tmpRk.x;
+        destZ = tmpRk.z;
+        destBaseY = tmpRk.centerY;
+        destAngle = tmpRk.hostAngle;
       } else {
         if (targetChanged) {
           approaching = true;
@@ -478,23 +596,51 @@ export function createCameraController(
         if (oldDist > 1e-6) {
           relVec.divideScalar(oldDist);
         } else {
-          relVec.set(Math.cos(destAngle), 0.25, Math.sin(destAngle)).normalize();
+          relVec.set(Math.cos(destAngle), isRahuKetu ? -0.35 : 0.25, Math.sin(destAngle)).normalize();
         }
 
         const zoomFactor = THREE.MathUtils.clamp(oldDist / oldBaseDist, 0.55, 4.0);
         const newDist = Math.max(controls.minDistance * 1.05, baseDist * zoomFactor);
-        const cx = destX + relVec.x * newDist;
-        const cy = destBaseY + relVec.y * newDist;
-        const cz = destZ + relVec.z * newDist;
-        const newCenterY = isNak
-          ? getNakCenterY(destX, destZ, cx, cy, cz, trueDiscScale)
-          : isGraha
-          ? getGrahaCenterY(trackTarget.index, destX, destZ, cx, cy, cz, trueDiscScale)
-          : isMoon
-          ? getMoonCenterY(newDist, destBaseY, trueDiscScale)
-          : getSunCenterY(newDist, destBaseY, trueDiscScale);
 
-        curBodyPos.set(destX, newCenterY, destZ);
+        if (isRahuKetu) {
+          const anchor = getRahuKetuAnchor(
+            trackTarget.rk,
+            trackTarget.pair,
+            kin,
+            lunarKin,
+            parvaRahuLeadRad,
+            ketuLeadRad
+          );
+          computeRahuKetuPlacement(
+            trackTarget.rk,
+            trackTarget.pair,
+            kin,
+            lunarKin,
+            unwrappedTithi,
+            parvaRahuLeadRad,
+            ketuLeadRad,
+            anchor.x + relVec.x * newDist,
+            anchor.y + relVec.y * newDist,
+            anchor.z + relVec.z * newDist,
+            trueDiscScale,
+            tmpRkLand
+          );
+          curBodyPos.set(tmpRkLand.x, tmpRkLand.centerY, tmpRkLand.z);
+          destAngle = tmpRkLand.hostAngle;
+        } else {
+          const cx = destX + relVec.x * newDist;
+          const cy = destBaseY + relVec.y * newDist;
+          const cz = destZ + relVec.z * newDist;
+          const newCenterY = isNak
+            ? getNakCenterY(destX, destZ, cx, cy, cz, trueDiscScale)
+            : isGraha
+            ? getGrahaCenterY(trackTarget.index, destX, destZ, cx, cy, cz, trueDiscScale)
+            : isMoon
+            ? getMoonCenterY(newDist, destBaseY, trueDiscScale)
+            : getSunCenterY(newDist, destBaseY, trueDiscScale);
+          curBodyPos.set(destX, newCenterY, destZ);
+        }
+
         controls.target.copy(curBodyPos);
         camera.position.copy(curBodyPos).addScaledVector(relVec, newDist);
         suppressDampingThisFrame = true;
@@ -524,6 +670,8 @@ export function createCameraController(
               camera.position.z,
               trueDiscScale
             )
+          : isRahuKetu
+          ? destBaseY
           : isMoon
           ? getMoonCenterY(camToDest, destBaseY, trueDiscScale)
           : getSunCenterY(camToDest, destBaseY, trueDiscScale);
@@ -645,30 +793,62 @@ export function createCameraController(
           }
 
           if (approaching) {
-            const landY = isOrbitBody
-              ? destBaseY + getOrbitBodyCloseOffY(trackTarget.kind, trackTarget.index, trueDiscScale)
-              : isMoon
-              ? getMoonCenterY(baseDist, destBaseY, trueDiscScale)
-              : getSunCenterY(baseDist, destBaseY, trueDiscScale);
-
-            desiredTarget.set(destX, landY, destZ);
-
-            if (isOrbitBody) {
-              const rHx = Math.cos(destAngle);
-              const rHz = Math.sin(destAngle);
-              const tHx = -Math.sin(destAngle);
-              const tHz = Math.cos(destAngle);
+            if (isRahuKetu) {
+              const anchor = getRahuKetuAnchor(
+                trackTarget.rk,
+                trackTarget.pair,
+                kin,
+                lunarKin,
+                parvaRahuLeadRad,
+                ketuLeadRad
+              );
+              computeRahuKetuPlacement(
+                trackTarget.rk,
+                trackTarget.pair,
+                kin,
+                lunarKin,
+                unwrappedTithi,
+                parvaRahuLeadRad,
+                ketuLeadRad,
+                anchor.x + Math.cos(destAngle) * (baseDist * 0.92),
+                anchor.y - baseDist * 0.36,
+                anchor.z + Math.sin(destAngle) * (baseDist * 0.92),
+                trueDiscScale,
+                tmpRkLand
+              );
+              // Approach from slightly below-outside so the full bowl & Candra/Surya occultation read clearly
+              desiredTarget.set(tmpRkLand.x, tmpRkLand.centerY, tmpRkLand.z);
               desiredCam.set(
-                destX + rHx * (baseDist * 0.56) - tHx * (baseDist * 0.82),
-                landY + baseDist * 0.30,
-                destZ + rHz * (baseDist * 0.56) - tHz * (baseDist * 0.82)
+                tmpRkLand.x + Math.cos(tmpRkLand.hostAngle) * (baseDist * 0.92),
+                tmpRkLand.centerY - baseDist * 0.36,
+                tmpRkLand.z + Math.sin(tmpRkLand.hostAngle) * (baseDist * 0.92)
               );
             } else {
-              desiredCam.set(
-                destX + Math.cos(destAngle) * baseDist,
-                landY + baseDist * 0.24,
-                destZ + Math.sin(destAngle) * baseDist
-              );
+              const landY = isOrbitBody
+                ? destBaseY + getOrbitBodyCloseOffY(trackTarget.kind, trackTarget.index, trueDiscScale)
+                : isMoon
+                ? getMoonCenterY(baseDist, destBaseY, trueDiscScale)
+                : getSunCenterY(baseDist, destBaseY, trueDiscScale);
+
+              desiredTarget.set(destX, landY, destZ);
+
+              if (isOrbitBody) {
+                const rHx = Math.cos(destAngle);
+                const rHz = Math.sin(destAngle);
+                const tHx = -Math.sin(destAngle);
+                const tHz = Math.cos(destAngle);
+                desiredCam.set(
+                  destX + rHx * (baseDist * 0.56) - tHx * (baseDist * 0.82),
+                  landY + baseDist * 0.30,
+                  destZ + rHz * (baseDist * 0.56) - tHz * (baseDist * 0.82)
+                );
+              } else {
+                desiredCam.set(
+                  destX + Math.cos(destAngle) * baseDist,
+                  landY + baseDist * 0.24,
+                  destZ + Math.sin(destAngle) * baseDist
+                );
+              }
             }
 
             const snapDist = trueDiscScale ? 0.00001 : 0.0006;
@@ -761,5 +941,5 @@ export function createCameraController(
     controls.dispose();
   };
 
-  return { controls, goToPreset, getNearestPair, update, dispose };
+  return { controls, goToPreset, getNearestPair, getNearestRahuKetuPair, update, dispose };
 }
