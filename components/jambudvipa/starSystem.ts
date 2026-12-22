@@ -443,7 +443,10 @@ export function createStarSystem(scene: THREE.Scene): StarSystemController {
     points.rotation.y = -starAngle;
     canopy.rotation.y = -starAngle;
 
-    const canopyFade = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, 1.2, 5.5);
+    // Fade out the world-space procedural canopy in narrow telescope FOVs so individual
+    // 790 Y stars don't magnify into giant blurry orbs beside the Moon.
+    const fovFade = THREE.MathUtils.smoothstep(camera.fov, 8.0, 20.0);
+    const canopyFade = (1.0 - THREE.MathUtils.smoothstep(camera.position.y, 1.2, 5.5)) * fovFade;
     const belowPlane = 1.0 - THREE.MathUtils.smoothstep(camera.position.y, 0.65, 1.15);
     canopy.visible = canopyFade > 0.005;
 

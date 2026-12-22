@@ -48,6 +48,14 @@ function wrapSignedPeriod(val: number, period: number): number {
   return ((((val + half) % period) + period) % period) - half;
 }
 
+// Shared Auto-Visible Sun radius scale.
+// In ground Real Sky POV, drops the 0.022 BU close-up floor down to SUN_TRUE_R so the Sun (~0.53 deg)
+// and Moon (~0.61 deg) stay at real-life apparent angular size instead of ballooning overhead.
+export function computeSunAutoScale(dist: number, groundRealSky = false): number {
+  const minR = groundRealSky ? SUN_TRUE_R : SUN_AUTO_MIN_R;
+  return THREE.MathUtils.clamp(dist * 0.0046, minR, SUN_AUTO_MAX_R);
+}
+
 // Solar Vithi #1 -> #184 exact center radii:
 // Vithi #1 inner edge = 49,820 Y (180 Y inside Jambudvipa) -> center = 49,820 + 24/61 Y
 // Vithi #184 outer edge = 50,330 48/61 Y (330 48/61 Y in Lavana) -> center = 50,330 + 24/61 Y
@@ -170,10 +178,12 @@ export function formatBharataClock(
   overheadSun: string;
 } {
   const h48 = ((simHour48 % 48) + 48) % 48;
-  const dayNum: 1 | 2 = h48 < 24 ? 1 : 2;
+  const totalMins48 = Math.round(h48 * 60) % 2880;
+  const dayNum: 1 | 2 = totalMins48 < 1440 ? 1 : 2;
+  const totalMins24 = totalMins48 % 1440;
+  const hh = Math.floor(totalMins24 / 60);
+  const mm = totalMins24 % 60;
   const h24 = h48 % 24;
-  const hh = Math.floor(h24);
-  const mm = Math.floor((h24 - hh) * 60);
   const clockStr = `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 
   const { day } = vithiToMuhurtas(vithi);
@@ -276,6 +286,10 @@ export function getNakshatraForBody(nakBaseAngle: number, bodyAngle: number): Na
 // STAGE 4: DINA-RAHU (16 KALAS) & CONTINUOUS ORBITAL PARVA-RAHU / KETU
 // =============================================================================
 
+// true  = SE entry in Krsna, smooth 180 deg glide to NW exit in Sukla (opposite-side crescents)
+// false = strict single-side SE (Agneya) entry & exit (no rim swing)
+const DINA_RAHU_NW_FLIP = true;
+
 // Exact Digambar 16-kala lunar phase (TP 7; TS 340-342):
 // Purnima (15) -> 0 covered (16/16 lit) | Amavasya (0/30) -> 15 covered (1/16 lit crescent remains).
 export function computeLunarPhaseInfo(unwrappedTithi: number): LunarPhaseInfo {
@@ -358,13 +372,14 @@ export function computeRahuKetuPlacement(
   camY: number,
   camZ: number,
   trueDiscScale: boolean,
-  out: RahuKetuPlacement
+  out: RahuKetuPlacement,
+  groundRealSky = false
 ): RahuKetuPlacement {
   if (rk === "dinaRahu") {
     const hostPos = pair === 0 ? lunarKin.moon1Pos : lunarKin.moon2Pos;
     const hostAngle = pair === 0 ? lunarKin.moon1Angle : lunarKin.moon2Angle;
     const dist = Math.hypot(camX - hostPos.x, camY - hostPos.y, camZ - hostPos.z);
-    const sunAutoScale = THREE.MathUtils.clamp(dist * 0.0046, SUN_AUTO_MIN_R, SUN_AUTO_MAX_R);
+    const sunAutoScale = computeSunAutoScale(dist, groundRealSky);
     const hostScale = trueDiscScale ? MOON_TRUE_R : sunAutoScale * MOON_TO_SUN_RATIO;
     const sunSpireTop = SUN_Y + sunAutoScale * 0.59;
     const hostBottomY = trueDiscScale
@@ -373,14 +388,12 @@ export function computeRahuKetuPlacement(
     const scale = hostScale * (RAHU_TRUE_R / MOON_TRUE_R);
 
     // Canonical clearance is 4 pramanangulas (~5.21e-9 BU); use a tiny non-z-fighting render gap in 3D
-    const gap = trueDiscScale ? 0.000012 : Math.max(0.00025, hostScale * 0.015);
+    const gap = trueDiscScale ? 0.000012 : Math.max(0.00004, hostScale * 0.012);
     const thick = scale * RAHU_KETU_THICKNESS_RATIO;
 
+    const m = ((unwrappedTithi % 30) + 30) % 30;
     const phase = computeLunarPhaseInfo(unwrappedTithi);
     const coveredFrac = phase.coveredKalas / 16;
-    const purnimaClear =
-      (1.0 - THREE.MathUtils.smoothstep(phase.coveredKalas, 0.0, 0.35)) * hostScale * 0.18;
-    const d = hostScale + scale - coveredFrac * (2 * hostScale) + purnimaClear;
 
     // Align Agneya (SE) entry axis to the Moon's local orbital frame (outward + trailing):
     // matches exact compass SE (+X, +Z) over Bharata Ksetra (+Z, angle = PI/2) while keeping
@@ -391,9 +404,45 @@ export function computeRahuKetuPlacement(
     const tHz = Math.cos(hostAngle);
     const seX = (rHx - tHx) * INV_SQRT2;
     const seZ = (rHz - tHz) * INV_SQRT2;
+    const swX = -seZ;
+    const swZ = seX;
 
-    out.x = hostPos.x + seX * d;
-    out.z = hostPos.z + seZ * d;
+    let theta = 0; // 0 = SE (Agneya, 7:30), Math.PI = NW (Vayavya, 1:30)
+    let clearExtra =
+      (1.0 - THREE.MathUtils.smoothstep(phase.coveredKalas, 0.0, 0.35)) * hostScale * 0.18;
+
+    if (DINA_RAHU_NW_FLIP) {
+      if (m < 0.5) {
+        // Right after exact Amavasya (m = 0, SE, 1/16 sliver preserved), glide smoothly to NW (1:30)
+        const uAma = THREE.MathUtils.smoothstep(m, 0.0, 0.5);
+        theta = Math.PI * uAma;
+      } else if (m < 14.35) {
+        // Sukla Paksa: slide out NW (1:30)
+        theta = Math.PI;
+      } else if (m < 15.0) {
+        // Approaching Purnima: swing smoothly 180 deg around the outer rim back to SE (7:30)
+        const uPur = THREE.MathUtils.smoothstep(m, 14.35, 15.0);
+        theta = Math.PI * (1.0 - uPur);
+      } else {
+        // Purnima (15.0) -> Krsna Paksa -> Amavasya (30.0): enter smoothly from SE (7:30)
+        theta = 0;
+      }
+
+      // Keep Dina-Rahu cleanly detached from the Moon's edge throughout the Purnima rim swing
+      const swingDetach =
+        THREE.MathUtils.smoothstep(m, 14.1, 14.35) *
+        (1.0 - THREE.MathUtils.smoothstep(m, 15.0, 15.25));
+      clearExtra = Math.max(
+        clearExtra,
+        swingDetach * (coveredFrac * 2 * hostScale + hostScale * 0.18)
+      );
+    }
+
+    const d = hostScale + scale - coveredFrac * (2 * hostScale) + clearExtra;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    out.x = hostPos.x + (seX * cosT + swX * sinT) * d;
+    out.z = hostPos.z + (seZ * cosT + swZ * sinT) * d;
     out.topY = hostBottomY - gap;
     out.centerY = out.topY - thick * 0.5;
     out.scale = scale;
@@ -413,7 +462,7 @@ export function computeRahuKetuPlacement(
   const baseAlt = isKetu ? SUN_Y : MOON_Y;
 
   const dist = Math.hypot(camX - selfX, camY - baseAlt, camZ - selfZ);
-  const sunAutoScale = THREE.MathUtils.clamp(dist * 0.0046, SUN_AUTO_MIN_R, SUN_AUTO_MAX_R);
+  const sunAutoScale = computeSunAutoScale(dist, groundRealSky);
 
   let hostScale: number;
   let hostBottomY: number;
@@ -434,9 +483,9 @@ export function computeRahuKetuPlacement(
     scale = hostScale * (RAHU_TRUE_R / MOON_TRUE_R);
   }
 
-  const gap = trueDiscScale ? 0.000012 : Math.max(0.00025, hostScale * 0.015);
+  const gap = trueDiscScale ? 0.000012 : Math.max(0.00004, hostScale * 0.012);
   const thick = scale * RAHU_KETU_THICKNESS_RATIO;
-  const tierGap = trueDiscScale ? 0.000014 : Math.max(0.0004, hostScale * 0.022);
+  const tierGap = trueDiscScale ? 0.000014 : Math.max(0.00006, hostScale * 0.018);
 
   const relAng = Math.abs(wrapSignedPeriod(isKetu ? ketuLeadRad : parvaRahuLeadRad, Math.PI));
 

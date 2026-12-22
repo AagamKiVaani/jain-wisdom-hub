@@ -11,7 +11,10 @@ export type LightingController = {
     moon1Mul: number,
     moon2Mul: number,
     fullBright: boolean,
-    sunEclipseMul?: number
+    sunEclipseMul?: number,
+    cameraPos?: THREE.Vector3,
+    hazeColor?: THREE.Color,
+    hazeDensity?: number
   ) => void;
   dispose: () => void;
 };
@@ -40,10 +43,13 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
     uMoon1Mul: { value: 1.0 },
     uMoon2Mul: { value: 1.0 },
     uFullBright: { value: 0.0 },
+    uHazeCamPos: { value: new THREE.Vector3() },
+    uHazeColor: { value: new THREE.Color(0x020510) },
+    uHazeDensity: { value: 0.0 },
   };
 
   const applyWorldShader = (mat: THREE.Material) => {
-    mat.customProgramCacheKey = () => "jambudvipa_stage2_solar_lunar_v11";
+    mat.customProgramCacheKey = () => "jambudvipa_stage5_solar_lunar_haze_v12";
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uSun1Pos = uniforms.uSun1Pos;
       shader.uniforms.uSun2Pos = uniforms.uSun2Pos;
@@ -59,6 +65,9 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
       shader.uniforms.uMoon1Mul = uniforms.uMoon1Mul;
       shader.uniforms.uMoon2Mul = uniforms.uMoon2Mul;
       shader.uniforms.uFullBright = uniforms.uFullBright;
+      shader.uniforms.uHazeCamPos = uniforms.uHazeCamPos;
+      shader.uniforms.uHazeColor = uniforms.uHazeColor;
+      shader.uniforms.uHazeDensity = uniforms.uHazeDensity;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -93,7 +102,10 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
           uniform float uSunActive;
           uniform float uMoon1Mul;
           uniform float uMoon2Mul;
-          uniform float uFullBright;`
+          uniform float uFullBright;
+          uniform vec3 uHazeCamPos;
+          uniform vec3 uHazeColor;
+          uniform float uHazeDensity;`
         )
         .replace(
           "#include <tonemapping_fragment>",
@@ -193,6 +205,16 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
 
           vec3 dayNightColor = gl_FragColor.rgb * totalLight * finalTint;
           gl_FragColor.rgb = mix(dayNightColor, gl_FragColor.rgb * 1.32, uFullBright);
+
+          // 5. Stage 5.3.1: Linear-space aerial perspective haze (Real Sky POV only; 0 in orbital/space).
+          //    Applied right before ACESFilmic so distant Lavana Samudra's 16 BU swell melts seamlessly
+          //    into skyDomeSystem's exact horizon color with zero tone-mapping mismatch.
+          if (uHazeDensity > 0.00001) {
+            float camDistH = length(vJambuWorldPos - uHazeCamPos);
+            float localDens = uHazeDensity * mix(1.0, 2.35, isOcean);
+            float hazeAmt = 1.0 - exp(-pow(camDistH * localDens, 1.35));
+            gl_FragColor.rgb = mix(gl_FragColor.rgb, uHazeColor, clamp(hazeAmt, 0.0, 1.0));
+          }
           #include <tonemapping_fragment>`
         );
     };
@@ -206,7 +228,10 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
     moon1Mul: number,
     moon2Mul: number,
     fullBright: boolean,
-    sunEclipseMul = 1.0
+    sunEclipseMul = 1.0,
+    cameraPos?: THREE.Vector3,
+    hazeColor?: THREE.Color,
+    hazeDensity = 0.0
   ) => {
     uniforms.uSun1Pos.value.copy(kin.sun1Pos);
     uniforms.uSun2Pos.value.copy(kin.sun2Pos);
@@ -226,6 +251,10 @@ export function createLightingSystem(scene: THREE.Scene): LightingController {
       : 0.0;
     uniforms.uMoon1Mul.value = moon1Mul;
     uniforms.uMoon2Mul.value = moon2Mul;
+
+    if (cameraPos) uniforms.uHazeCamPos.value.copy(cameraPos);
+    if (hazeColor) uniforms.uHazeColor.value.copy(hazeColor);
+    uniforms.uHazeDensity.value = fullBright ? 0.0 : hazeDensity;
 
     const targetFullBright = fullBright ? 1.0 : 0.0;
     uniforms.uFullBright.value += (targetFullBright - uniforms.uFullBright.value) * 0.14;

@@ -1,5 +1,6 @@
 import type {
   CameraPreset,
+  CameraPresetCategory,
   GrahaDef,
   NakshatraDef,
   NakshatraTier,
@@ -36,7 +37,7 @@ export const STAR_INNER_R = MERU_RADIUS_AT_790Y + STAR_MERU_CLEARANCE; // 5,598 
 export const STAR_OUTER_R = JAMBU_RADIUS_BU; // 50.0 BU (over Jambudvipa)
 export const STAR_TRUE_DIA_MIN = 0.0625 / 1000; // 1/4 Kosa = 1/16 Y diameter
 export const STAR_TRUE_DIA_MAX = 0.125 / 1000; // 1/2 Kosa = 1/8 Y diameter
-export const STAR_GAGANA_SPEED = 1840; // Placeholder > Naksatra (1835); exact speed lost per TP 7.496
+export const STAR_GAGANA_SPEED = 1840; // Placeholder > Naksatra (1835); exact speed lost in canon
 export const STAR_REPRESENTATIVE_COUNT = 12000; // GPU representative sample of 1,33,950 kodakodi
 
 // Stage 3B: 28 Naksatras (56 total = 28 x 2 synchronized pairs) — Trilokasara 351, 399-402
@@ -114,7 +115,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     englishName: "Mercury",
     altY: 888,
     yBU: 0.888,
-    trueR: 0.125 / 1000 / 2, // 1/2 Kosa = 1/8 Y diameter
+    trueR: 0.125 / 1000 / 2,
     diaLabel: "½ Kośa (⅛ Y)",
     material: "Gold (Suvarṇamaya)",
     raysLabel: "Mandakara (soft)",
@@ -135,7 +136,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     englishName: "Venus",
     altY: 891,
     yBU: 0.891,
-    trueR: 0.25 / 1000 / 2, // 1 Kosa = 1/4 Y diameter
+    trueR: 0.25 / 1000 / 2,
     diaLabel: "1 Kośa (¼ Y)",
     material: "Silver (Rajatamaya · Mālatī-white)",
     raysLabel: "2,500 bright rays (TS 341)",
@@ -156,7 +157,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     englishName: "Jupiter",
     altY: 894,
     yBU: 0.894,
-    trueR: 0.23 / 1000 / 2, // Slightly less than 1 Kosa (kincit-nyuna 1 Kosa, HP 6.11)
+    trueR: 0.23 / 1000 / 2,
     diaLabel: "< 1 Kośa (kiñcit-nyūna)",
     material: "Pearl / Crystal (Muktā-Sphaṭika)",
     raysLabel: "Mandakara (soft)",
@@ -177,7 +178,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     englishName: "Mars",
     altY: 897,
     yBU: 0.897,
-    trueR: 0.125 / 1000 / 2, // 1/2 Kosa = 1/8 Y diameter
+    trueR: 0.125 / 1000 / 2,
     diaLabel: "½ Kośa (⅛ Y)",
     material: "Ruby Gem (Lohitākṣa)",
     raysLabel: "Mandakara (soft)",
@@ -198,7 +199,7 @@ export const GRAHA_DATA: GrahaDef[] = [
     englishName: "Saturn",
     altY: 900,
     yBU: 0.9,
-    trueR: 0.125 / 1000 / 2, // 1/2 Kosa = 1/8 Y diameter
+    trueR: 0.125 / 1000 / 2,
     diaLabel: "½ Kośa (⅛ Y)",
     material: "Burnished Gold (Tapta-suvarṇa)",
     raysLabel: "Mandakara (soft)",
@@ -219,18 +220,14 @@ export const GRAHA_DATA: GrahaDef[] = [
 // Strictly Digambar: TP 7.201-216, 7.275-277; TS 340; Harivamsapurana 6.17-18; Siddhantasaradipaka
 export const RAHU_TRUE_R = 0.96 / 1000 / 2; // < 1 Y (kincit-nyuna; HP 6.18: 1 Y) -> 0.00048 BU radius
 export const KETU_TRUE_R = RAHU_TRUE_R; // Identical dimensions per TP Part 3
-// Primary Tiloyapannatti reading: < 1/2 Y thickness -> exact 1:2 ardha-golakara hemisphere (height = radius)
-export const RAHU_KETU_THICKNESS_RATIO = 1.0;
+export const RAHU_KETU_THICKNESS_RATIO = 1.0; // Primary TP reading: < 1/2 Y ardha-golakara bowl
 
 // Exact continuous orbital speeds derived from the canonical 6-synodic-month (180 Tithi) eclipse interval:
-// Sun - Moon = 62 khandas/Muhurta = PI per 30 Tithis -> PI per 180 Tithis = 62 / 6 = 31 / 3 khandas/Muhurta.
 export const ECLIPSE_CYCLE_TITHIS = 180; // 6 synodic months (6 x 30 Tithis)
 export const PARVA_RAHU_GAGANA_SPEED = 1768 + 31 / 3; // 1,778 1/3 -> overtakes Candra every 180 Tithis
 export const KETU_GAGANA_SPEED = 1830 - 31 / 3; // 1,819 2/3 -> met by Surya every 180 Tithis
 
 // Canonical Yuga Day 1 starts on Sravana Krsna 1 (Tithi 16, 15/16 kalas, Moon 1 in Abhijit, Vithi #1):
-// - Parva-Rahu starts 89 deg behind Moon 1 (271 deg) -> naturally meets Moon 1 after 89 Tithis (16 + 89 = 105, Purnima)
-// - Ketu starts 104 deg ahead of Sun 1 -> naturally meets Sun 1 after 104 Tithis (16 + 104 = 120, Amavasya)
 export const PARVA_RAHU_INIT_LEAD_RAD = (271 / 180) * Math.PI;
 export const KETU_INIT_LEAD_RAD = (104 / 180) * Math.PI;
 
@@ -305,49 +302,223 @@ export const SUN_AUTO_MAX_R = 0.68;
 export const KURU_GAJADANTA_CY = 36.82;
 export const KURU_GAJADANTA_R = 33.47;
 
-export const SPEED_OPTIONS = [0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 3, 10, 30] as const;
+export const REALTIME_SPEED = 1 / 5760; // 1 real sec = 1 sim sec (1× = 1.6 sim hrs/sec = 5,760× real time)
+export const SPEED_OPTIONS = [
+  REALTIME_SPEED,
+  0.01,
+  0.02,
+  0.05,
+  0.1,
+  0.25,
+  0.5,
+  1,
+  3,
+  10,
+  30,
+] as const;
 
+export const CAMERA_PRESET_GROUPS: Array<{ id: CameraPresetCategory; label: string }> = [
+  { id: "overview", label: "Overview & Scale" },
+  { id: "sky", label: "Jyotiṣa Paṭala" },
+  { id: "regions", label: "Regions & Landmarks" },
+  { id: "pov", label: "Ground POV · Free-Look" },
+];
+
+// 14 Yojanas eye height: just above the 8 Y Jagati wall so southern horizon views stay unobstructed
+// while preserving crisp ground-level scale and safe depth-buffer precision.
+export const BHARATA_GROUND_Y = 0.014;
+
+// Keep index 0 as "orbital" (default boot & reset target)
 export const CAMERA_PRESETS: CameraPreset[] = [
+  // Overview & Scale
   {
     id: "orbital",
     label: "Orbital Overview",
+    category: "overview",
     pos: [66, 114, 198],
     target: [0, 30, 0],
   },
   {
-    id: "videha",
-    label: "East Mahavideha",
-    pos: [46, 22, 26],
-    target: [34, 0.5, -2],
+    id: "topdown",
+    label: "Top-Down Polar Map",
+    category: "overview",
+    pos: [0, 265, 0.5],
+    target: [0, 0, 0],
   },
   {
-    id: "bharata",
-    label: "Bharata Kshetra",
-    pos: [0, 2.2, 53.2],
-    target: [0, 0.08, 49.55],
-  },
-  {
-    id: "meru",
-    label: "Meru Summit",
-    pos: [0.78, 99.62, 0.98],
-    target: [0, 99.015, 0],
-  },
-  {
-    id: "uttarakuru",
-    label: "Jambū Vṛkṣa (8Y)",
-    pos: [10.538, 0.028, -12.958],
-    target: [10.5005, 0.011, -13.0],
+    id: "scale_profile",
+    label: "Meru vs. Sky (1:1 Scale)",
+    category: "overview",
+    pos: [0, 28, 122],
+    target: [0, 44, 0],
   },
   {
     id: "lavana",
     label: "Lavaṇa Samudra",
+    category: "overview",
     pos: [220, 215, 355],
     target: [0, 12, 0],
   },
   {
     id: "patalas",
     label: "Subterranean Pātālas",
+    category: "overview",
     pos: [255, -65, 295],
     target: [0, -45, 0],
+  },
+
+  // Jyotiṣa Paṭala (Sky Architecture)
+  {
+    id: "altitude_ladder",
+    label: "Altitude Ladder (790–900 Y)",
+    category: "sky",
+    pos: [51.45, 0.86, 0.0],
+    target: [50.0, 0.85, 0.0],
+  },
+  {
+    id: "cara_ksetra",
+    label: "Cāra-kṣetra Belt (510 Y)",
+    category: "sky",
+    pos: [2.2, 2.35, 51.35],
+    target: [0.0, 0.82, 50.06],
+  },
+  {
+    id: "meru_clearance",
+    label: "Meru Tārā Clearance (1,121 Y)",
+    category: "sky",
+    pos: [7.4, 2.6, 5.2],
+    target: [5.0, 0.79, 0.0],
+  },
+  {
+    id: "nakshatra_rim",
+    label: "Nakṣatra 8-Lane Rim",
+    category: "sky",
+    pos: [50.45, 1.18, 2.2],
+    target: [49.95, 0.884, -3.5],
+  },
+
+  // Regions & Landmarks
+  {
+    id: "bharata",
+    label: "Bharata Kṣetra",
+    category: "regions",
+    pos: [0, 2.2, 53.2],
+    target: [0, 0.08, 49.55],
+  },
+  {
+    id: "videha",
+    label: "East Mahāvideha",
+    category: "regions",
+    pos: [46, 22, 26],
+    target: [34, 0.5, -2],
+  },
+  {
+    id: "west_videha",
+    label: "West Mahāvideha",
+    category: "regions",
+    pos: [-46, 22, -26],
+    target: [-34, 0.5, 2],
+  },
+  {
+    id: "airavata",
+    label: "Airāvata Kṣetra",
+    category: "regions",
+    pos: [0, 2.2, -53.2],
+    target: [0, 0.08, -49.55],
+  },
+  {
+    id: "meru",
+    label: "Meru Summit",
+    category: "regions",
+    pos: [0.78, 99.62, 0.98],
+    target: [0, 99.015, 0],
+  },
+  {
+    id: "meru_base",
+    label: "Meru Base & Nandana",
+    category: "regions",
+    pos: [11.5, 3.2, 11.5],
+    target: [0, 2.2, 0],
+  },
+  {
+    id: "uttarakuru",
+    label: "Jambū Vṛkṣa (8Y)",
+    category: "regions",
+    pos: [10.538, 0.028, -12.958],
+    target: [10.5005, 0.011, -13.0],
+  },
+  {
+    id: "devakuru",
+    label: "Devakuru (South)",
+    category: "regions",
+    pos: [14.5, 7.5, 16.5],
+    target: [9.0, 0.2, 11.0],
+  },
+  {
+    id: "nabhigiri",
+    label: "Himavān & Nābhigiri",
+    category: "regions",
+    pos: [4.2, 1.45, 49.9],
+    target: [0.0, 0.55, 47.37],
+  },
+
+  // Ground POV · Free-Look (instant entry; drag to scan 360°, scroll to zoom)
+  // The first 3 are handled dynamically in JambudvipaViewer to advance the clock naturally over Bharata.
+  {
+    id: "pov_bharata_moon_phases",
+    label: "Bharata: Moon Phases",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, BHARATA_GROUND_Y, 49.85],
+    target: [0.0, 0.88, 49.95],
+  },
+  {
+    id: "pov_bharata_solar_eclipse",
+    label: "Bharata: Solar Eclipse",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, BHARATA_GROUND_Y, 49.85],
+    target: [0.0, 0.8, 50.0],
+  },
+  {
+    id: "pov_bharata_lunar_eclipse",
+    label: "Bharata: Lunar Eclipse",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, BHARATA_GROUND_Y, 49.85],
+    target: [0.0, 0.88, 50.0],
+  },
+  {
+    id: "pov_bharata_north",
+    label: "Bharata Sky-Gaze (North)",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, BHARATA_GROUND_Y, 49.86],
+    target: [0.0, 0.55, 48.0],
+  },
+  {
+    id: "pov_bharata_south",
+    label: "Bharata Horizon (South)",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, BHARATA_GROUND_Y, 49.88],
+    target: [0.0, 0.45, 51.8],
+  },
+  {
+    // Open Aryakhanda plain, tilted ~29 deg north of zenith so the full 50 deg FOV sits under stars (r <= 50.0)
+    id: "pov_lavana_zenith",
+    label: "Bharata Zenith (Stars)",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, BHARATA_GROUND_Y, 49.86],
+    target: [0.0, 0.88, 49.38],
+  },
+  {
+    id: "pov_meru_summit",
+    label: "Meru Summit Horizon",
+    category: "pov",
+    mode: "pov",
+    pos: [0.0, 99.08, 0.32],
+    target: [0.0, 82.0, 50.0],
   },
 ];

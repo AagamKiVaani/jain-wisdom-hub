@@ -1,11 +1,18 @@
 import * as THREE from "three";
 
+export type CameraPresetCategory = "overview" | "sky" | "regions" | "pov";
+export type CameraPresetMode = "orbit" | "pov";
+
 export type CameraPreset = {
   id: string;
   label: string;
+  category: CameraPresetCategory;
+  mode?: CameraPresetMode;
   pos: [number, number, number];
   target: [number, number, number];
 };
+
+export type TrackAngle = "default" | "top" | "under" | "ahead" | "meru";
 
 // 0 = first twin (Moon 1 / Twin 1), 1 = 180° opposite twin (Moon 2 / Twin 2)
 export type MoonPair = 0 | 1;

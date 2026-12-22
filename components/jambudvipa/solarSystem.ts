@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { SUN_TRUE_R, SUN_Y, VITHI_INNER_R, VITHI_OUTER_R } from "./constants";
+import { computeSunAutoScale } from "./simulationClock";
 import type { SolarKinematics } from "./types";
 
 export type SolarSystemController = {
@@ -11,7 +12,8 @@ export type SolarSystemController = {
     showSuns: boolean,
     showOrbits: boolean,
     trueDiscScale: boolean,
-    visMul?: number
+    visMul?: number,
+    groundRealSky?: boolean
   ) => void;
   dispose: () => void;
 };
@@ -88,7 +90,6 @@ function createSolarShellMaterial(): THREE.ShaderMaterial {
 
       void main() {
         vec3 p = normalize(vLocalPos);
-        // Subtle flowing solar radiance pattern across the convex underside
         float wave1 = sin(p.x * 9.0 + uTime * 0.9) * cos(p.z * 9.0 - uTime * 0.7);
         float wave2 = sin(p.y * 14.0 - uTime * 1.1) * cos((p.x - p.z) * 11.0 + uTime * 0.6);
         float grain = 0.5 + 0.25 * wave1 + 0.25 * wave2;
@@ -96,7 +97,6 @@ function createSolarShellMaterial(): THREE.ShaderMaterial {
         float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
         float rim = pow(1.0 - ndotv, 1.65);
 
-        // Brightest incandescent white-gold at the lowest radiating face, rich amber-gold along the curved rim
         float bottomHeat = smoothstep(0.0, -0.85, p.y);
         vec3 deepAmber = vec3(0.98, 0.48, 0.05);
         vec3 brightGold = vec3(1.00, 0.80, 0.28);
@@ -202,35 +202,38 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
   const buildSunVimana = () => {
     const holder = new THREE.Group();
 
-    // Exact un-squashed hemisphere: flat top at y = 0, convex bottom at y = -1.0
+    // Render after Rahu/Ketu's invisible depth mask (renderOrder = 1) so Ketu physically occludes
+    // the 3D hemisphere in Real-Life Hidden mode without painting any black pixels into the sky.
     const dome = new THREE.Mesh(domeGeo, shellMat);
+    dome.renderOrder = 2;
     holder.add(dome);
 
-    // Flat jeweled upper terrace
+    // Upper-deck palace crown (hidden from ground observers in Real Sky POV)
+    const crownGroup = new THREE.Group();
+    holder.add(crownGroup);
+
     const deck = new THREE.Mesh(deckGeo, deckMat);
     deck.rotation.x = -Math.PI * 0.5;
     deck.position.y = 0.002;
-    holder.add(deck);
+    crownGroup.add(deck);
 
     const rimRing = new THREE.Mesh(rimRingGeo, goldTrimMat);
     rimRing.rotation.x = Math.PI * 0.5;
     rimRing.position.y = 0.006;
-    holder.add(rimRing);
+    crownGroup.add(rimRing);
 
     const inlay = new THREE.Mesh(innerInlayGeo, jewelPalaceMat);
     inlay.rotation.x = -Math.PI * 0.5;
     inlay.position.y = 0.005;
-    holder.add(inlay);
+    crownGroup.add(inlay);
 
-    // Circular Prakara rampart wall + top coping
     const prakara = new THREE.Mesh(prakaraGeo, goldTrimMat);
     prakara.position.y = 0.045;
     const prakaraCap = new THREE.Mesh(prakaraCapGeo, jewelPalaceMat);
     prakaraCap.rotation.x = Math.PI * 0.5;
     prakaraCap.position.y = 0.09;
-    holder.add(prakara, prakaraCap);
+    crownGroup.add(prakara, prakaraCap);
 
-    // 4 Cardinal Gopura Gateways & 4 Intercardinal Dhvaja Flagstaffs
     for (let i = 0; i < 4; i++) {
       const a = (i * Math.PI) / 2;
       const gx = Math.cos(a) * 0.90;
@@ -242,7 +245,7 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       const roof = new THREE.Mesh(gopuraRoofGeo, goldTrimMat);
       roof.position.set(gx, 0.23, gz);
       roof.rotation.y = -a + Math.PI * 0.25;
-      holder.add(gopura, roof);
+      crownGroup.add(gopura, roof);
 
       const da = a + Math.PI * 0.25;
       const dx = Math.cos(da) * 0.68;
@@ -251,10 +254,9 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       pole.position.set(dx, 0.14, dz);
       const tip = new THREE.Mesh(dhvajaTipGeo, jewelPalaceMat);
       tip.position.set(dx, 0.30, dz);
-      holder.add(pole, tip);
+      crownGroup.add(pole, tip);
     }
 
-    // Central Terraced Prasada & Akrtrima Jinamandira Shikhara
     const plinth = new THREE.Mesh(plinthGeo, goldTrimMat);
     plinth.position.y = 0.045;
     const tier1 = new THREE.Mesh(tier1Geo, jewelPalaceMat);
@@ -263,7 +265,7 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
     shikhara.position.y = 0.37;
     const kalasha = new THREE.Mesh(kalashaGeo, jewelPalaceMat);
     kalasha.position.y = 0.54;
-    holder.add(plinth, tier1, shikhara, kalasha);
+    crownGroup.add(plinth, tier1, shikhara, kalasha);
 
     // Per-Sun outer corona sprite (depthTest stays true so Meru & Ketu naturally occlude it)
     const coronaMat = new THREE.SpriteMaterial({
@@ -273,13 +275,15 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: true,
+      fog: false,
     });
     const corona = new THREE.Sprite(coronaMat);
     corona.position.set(0, -0.35, 0);
     corona.scale.set(4.8, 4.8, 1);
+    corona.renderOrder = 3;
     holder.add(corona);
 
-    // Per-Sun orbital top-down core flare (fades in only when far away so top-down view stays unmistakable)
+    // Per-Sun orbital top-down core flare (fades in only when far away in Observatory/Orbital views)
     const beaconMat = new THREE.SpriteMaterial({
       map: beaconTex,
       transparent: true,
@@ -287,13 +291,15 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       depthTest: true,
+      fog: false,
     });
     const beacon = new THREE.Sprite(beaconMat);
     beacon.position.set(0, 0.66, 0);
+    beacon.renderOrder = 3;
     beacon.visible = false;
     holder.add(beacon);
 
-    return { holder, corona, coronaMat, beacon, beaconMat };
+    return { holder, crownGroup, corona, coronaMat, beacon, beaconMat };
   };
 
   const sunsGroup = new THREE.Group();
@@ -312,7 +318,8 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
     showSuns: boolean,
     showOrbits: boolean,
     trueDiscScale: boolean,
-    visMul = 1.0
+    visMul = 1.0,
+    groundRealSky = false
   ) => {
     elapsed += dt;
     shellMat.uniforms.uTime.value = elapsed;
@@ -321,7 +328,6 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
     orbitsGroup.visible = showSuns && showOrbits;
 
     const vis = THREE.MathUtils.clamp(visMul, 0, 1);
-    // Keep a delicate outer corona halo around Ketu's dark disc at solar totality without blowing it out
     const closeGlowMul = 0.16 + 0.84 * vis;
     const farGlowMul = 0.12 + 0.88 * vis;
 
@@ -330,21 +336,30 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
 
     const updateOne = (sun: typeof sun1, pos: THREE.Vector3, angle: number) => {
       const dist = cameraPos.distanceTo(pos);
-      // Capped at 0.68 BU in Auto Visible so the hemisphere bottom (0.80 - 0.68 = 0.12 BU) stays above ground/ocean
-      const scale = trueDiscScale
-        ? SUN_TRUE_R
-        : THREE.MathUtils.clamp(dist * 0.0046, 0.022, 0.68);
+      const sunAutoScale = computeSunAutoScale(dist, groundRealSky);
+      const scale = trueDiscScale ? SUN_TRUE_R : sunAutoScale;
 
-      // Anchor the lowest tip strictly at 800 Y (0.800 BU) in True 1:1 and in Auto close-up so it stays
-      // flush on the Solar Vithi (zero shift on scale toggle) and above the 790 Y star plane.
-      const closeMask = 1.0 - THREE.MathUtils.smoothstep(scale, 0.022, 0.055);
+      const closeMask = 1.0 - THREE.MathUtils.smoothstep(sunAutoScale, 0.022, 0.055);
       const yOffset = trueDiscScale ? scale : scale * closeMask;
+      const deckY = pos.y + yOffset;
 
-      sun.holder.position.set(pos.x, pos.y + yOffset, pos.z);
-      // Orbit-locked facing: leading side faces forward along clockwise pradaksina path,
-      // inner side stays toward Meru (eliminates apparent axial spin when tracking).
+      sun.holder.visible = true;
+      sun.holder.position.set(pos.x, deckY, pos.z);
+      // Orbit-locked facing: leading side forward along clockwise pradaksina path
       sun.holder.rotation.y = -angle;
       sun.holder.scale.setScalar(scale);
+
+      const belowInRealSky = groundRealSky && cameraPos.y < deckY;
+      sun.crownGroup.visible = !belowInRealSky;
+
+      if (belowInRealSky) {
+        // Pure 3D underside: hide top beacon and keep corona strictly proportional to actual 3D scale
+        sun.beacon.visible = false;
+        sun.corona.position.y = -0.35;
+        sun.corona.scale.set(4.5, 4.5, 1);
+        sun.coronaMat.opacity = 0.82 * closeGlowMul;
+        return;
+      }
 
       if (trueDiscScale) {
         sun.corona.position.y = -0.35;
@@ -357,7 +372,6 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       const closeRatio = THREE.MathUtils.smoothstep(dist / scale, 6.0, 50.0);
       const farRatio = THREE.MathUtils.smoothstep(dist, 24.0, 175.0);
 
-      // Smoothly lift corona slightly above the flat deck when far away so top-down view isn't dimmed by the roof
       sun.corona.position.y = THREE.MathUtils.lerp(-0.35, 0.32, farRatio);
 
       const nearWorldCorona = THREE.MathUtils.lerp(2.5, 4.8, closeRatio) * scale;
@@ -370,7 +384,6 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
         farRatio
       );
 
-      // Bright pin-point core flare above the kalasha strictly in orbital/distant views
       if (farRatio > 0.01) {
         const worldBeacon = THREE.MathUtils.clamp(dist * 0.016, 0.9, 4.8) * farRatio;
         const localBeacon = worldBeacon / scale;
