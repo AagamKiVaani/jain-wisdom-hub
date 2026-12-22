@@ -305,6 +305,7 @@ export const KURU_GAJADANTA_R = 33.47;
 export const REALTIME_SPEED = 1 / 5760; // 1 real sec = 1 sim sec (1× = 1.6 sim hrs/sec = 5,760× real time)
 export const SPEED_OPTIONS = [
   REALTIME_SPEED,
+  0.002,
   0.01,
   0.02,
   0.05,

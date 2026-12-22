@@ -325,19 +325,23 @@ function circleOverlapFraction(rHost: number, rOcc: number, d: number): number {
 }
 
 // Purely derived from the actual continuous orbital angles of Parva-Rahu and Ketu (no separate eclipse timer).
+// Optional host-radius overrides keep ground Real Sky coverage & sky darkening locked to the actual rendered disc size.
 export function computeEclipseState(
   parvaRahuLeadRad: number,
   ketuLeadRad: number,
   lunarR: number,
   solarR: number,
-  trueDiscScale: boolean
+  trueDiscScale: boolean,
+  sunHostROverride?: number,
+  moonHostROverride?: number
 ): EclipseState {
-  const lHostR = trueDiscScale ? MOON_TRUE_R : SUN_AUTO_MIN_R * MOON_TO_SUN_RATIO;
+  const lHostR =
+    moonHostROverride ?? (trueDiscScale ? MOON_TRUE_R : SUN_AUTO_MIN_R * MOON_TO_SUN_RATIO);
   const lOccR = lHostR * (RAHU_TRUE_R / MOON_TRUE_R);
   const lAng = Math.abs(wrapSignedPeriod(parvaRahuLeadRad, Math.PI));
   const lunarCover = circleOverlapFraction(lHostR, lOccR, lAng * lunarR);
 
-  const sHostR = trueDiscScale ? SUN_TRUE_R : SUN_AUTO_MIN_R;
+  const sHostR = sunHostROverride ?? (trueDiscScale ? SUN_TRUE_R : SUN_AUTO_MIN_R);
   const sOccR = sHostR * (KETU_TRUE_R / SUN_TRUE_R);
   const sAng = Math.abs(wrapSignedPeriod(ketuLeadRad, Math.PI));
   const solarCover = circleOverlapFraction(sHostR, sOccR, sAng * solarR);
@@ -351,8 +355,9 @@ export function computeEclipseState(
   return {
     lunarCover,
     solarCover,
-    lunarActive: lunarCover > 0.002,
-    solarActive: solarCover > 0.002,
+    // Threshold >= 0.005 aligns with Math.round(cover * 100) >= 1 so active badges never show 0%
+    lunarActive: lunarCover >= 0.005,
+    solarActive: solarCover >= 0.005,
     lunarDaysUntil: (lRemRad * tithisPerRad) / TITHIS_PER_SOLAR_DAY,
     solarDaysUntil: (sRemRad * tithisPerRad) / TITHIS_PER_SOLAR_DAY,
   };

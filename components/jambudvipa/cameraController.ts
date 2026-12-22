@@ -43,19 +43,19 @@ const GRAHA_APPARENT_RATIO = GRAHA_AUTO_REF_MIN_R / 0.068; // ~0.1103 -> matches
 const POV_PIVOT_DIST = 0.001;
 const ORBIT_DEFAULT_FOV = 40;
 export const POV_DEFAULT_FOV = 50; // Natural human-eye field of view on the ground
-const POV_MIN_FOV = 1.5; // Normal ground POV zoom floor
-const POV_ZENITH_MIN_FOV_AUTO = 0.65; // Auto Moon (~0.61 deg) fills ~94% of viewport height
-const POV_ZENITH_MIN_FOV_TRUE = 0.15; // Lets the 0.06 deg True 1:1 Moon be inspected from 878 Y below
+const POV_MIN_FOV = 1.5; // Elevated POV zoom floor (e.g., Meru Summit)
+const POV_ZENITH_MIN_FOV_AUTO = 0.65; // Auto Moon (~0.61 deg) fills ~94% & Sun (~0.53 deg) ~82% of height
+const POV_ZENITH_MIN_FOV_TRUE = 0.15; // Lets the 0.06 deg True 1:1 Sun/Moon be inspected from ~800-878 Y below
 const POV_MAX_FOV = 65;
 const POV_FAR_PLANE = 600; // Covers sky dome (500 BU), Jambudvipa & Lavana with tight depth precision
 const ORBIT_FAR_PLANE = 4500;
-const POV_ZENITH_NEAR = 0.1; // ~4.6e-7 BU depth step at 0.878 BU -> zero z-fighting with Dina-Rahu
-const POV_ZENITH_TILT_RAD = 0.002; // ~0.11 deg outward offset avoids OrbitControls gimbal lock (<0.2% parallax)
-const POV_MAX_POLAR = Math.PI - 0.0005; // Allows looking virtually straight up without clamping POV_ZENITH_TILT_RAD
+const POV_ZENITH_NEAR = 0.1; // ~4e-7 BU depth step at 0.8-0.88 BU -> zero z-fighting with Rahu/Ketu
+const POV_ZENITH_TILT_RAD = 0.00005; // ~0.0029 deg offset avoids OrbitControls gimbal lock while keeping 0.15 deg centered
+const POV_MAX_POLAR = Math.PI - 0.00001; // Allows looking virtually straight up without clamping POV_ZENITH_TILT_RAD
 const POV_GAZE_DRAG_THRESHOLD_PX = 8;
 
 export type PovGazeTarget = "none" | "sun1" | "sun2" | "moon1" | "moon2";
-export type PovZenithBody = "none" | "moon1" | "moon2";
+export type PovZenithBody = "none" | "sun1" | "sun2" | "moon1" | "moon2";
 
 export type PovEnterOptions = {
   fov?: number;
@@ -267,7 +267,7 @@ function makeEmptyRkPlacement(): RahuKetuPlacement {
 
 // Keeps the 0 deg straight-up camera above Kulacala plateaus, Vijayardha, Jagati wall,
 // and Lavana Samudra's rising ocean dome so releasing the lock never leaves you underwater.
-function getZenithGroundY(x: number, z: number, baseY: number): number {
+export function getZenithGroundY(x: number, z: number, baseY: number): number {
   const r = Math.hypot(x, z);
   const az = Math.abs(z);
   let minY = baseY;
@@ -406,7 +406,8 @@ export function createCameraController(
   };
 
   const getPovMinFov = (allowTrueZenithFloor = false): number => {
-    if (povZenithLock === "none") return POV_MIN_FOV;
+    // Keep the telescope zoom floor active in free-look ground POV so scrolling after dragging never snaps 10x out
+    if (povZenithLock === "none" && povEyePos.y >= 1.5) return POV_MIN_FOV;
     return allowTrueZenithFloor || lastTrueDiscScale
       ? POV_ZENITH_MIN_FOV_TRUE
       : POV_ZENITH_MIN_FOV_AUTO;
@@ -587,17 +588,18 @@ export function createCameraController(
 
     setPovInternal(true);
     const nextZenith = options.zenithLock ?? "none";
-    // Set zenithLock before clamping FOV so the zenith floor applies immediately
-    setPovZenithLockInternal(nextZenith);
-    setPovGazeInternal(nextZenith !== "none" ? "none" : (options.gaze ?? "none"));
-    setPovFovInternal(options.fov ?? POV_DEFAULT_FOV, options.fov !== undefined);
-
+    const nextGaze: PovGazeTarget = nextZenith !== "none" ? "none" : (options.gaze ?? "none");
+    // Set eye height and zenithLock before clamping FOV so the ground/zenith floor applies immediately
     povBaseEyeY = pos[1];
     povEyePos.set(
       pos[0],
       nextZenith !== "none" ? getZenithGroundY(pos[0], pos[2], povBaseEyeY) : pos[1],
       pos[2]
     );
+    setPovZenithLockInternal(nextZenith);
+    setPovGazeInternal(nextGaze);
+    setPovFovInternal(options.fov ?? POV_DEFAULT_FOV, options.fov !== undefined);
+
     transition.pos.copy(povEyePos);
     tmpDir.set(...lookAt).sub(povEyePos);
     if (tmpDir.lengthSq() < 1e-10) {
@@ -615,7 +617,7 @@ export function createCameraController(
       camera.fov = povTargetFov;
       const distToSurface = Math.min(Math.abs(povEyePos.y), Math.abs(povEyePos.y - 99.015));
       camera.near =
-        nextZenith !== "none"
+        nextZenith !== "none" || nextGaze !== "none" || povTargetFov < 2.0
           ? POV_ZENITH_NEAR
           : THREE.MathUtils.clamp(distToSurface * 0.28, 0.0005, 0.15);
       camera.far = POV_FAR_PLANE;
@@ -867,7 +869,7 @@ export function createCameraController(
     suppressDampingNextFrame = false;
 
     lastTrueDiscScale = trueDiscScale;
-    if (povMode && povZenithLock !== "none") {
+    if (povMode && (povZenithLock !== "none" || povArrived)) {
       const minFov = getPovMinFov();
       if (povTargetFov < minFov) {
         setPovFovInternal(minFov);
@@ -1462,18 +1464,31 @@ export function createCameraController(
         controls.maxDistance = POV_PIVOT_DIST * 2.0;
 
         if (povZenithLock !== "none") {
-          // Stay on the ground (povEyePos.y) directly underneath the active Moon looking straight up.
+          // Stay on the ground (povEyePos.y) directly underneath the active Sun or Moon looking straight up.
           // Tiny outward (South) offset avoids OrbitControls gimbal lock and keeps local North at screen top.
-          const isM1 = povZenithLock === "moon1";
-          const mPos = isM1 ? lunarKin.moon1Pos : lunarKin.moon2Pos;
-          const mAngle = isM1 ? lunarKin.moon1Angle : lunarKin.moon2Angle;
-          povEyePos.x = mPos.x;
-          povEyePos.y = getZenithGroundY(mPos.x, mPos.z, povBaseEyeY);
-          povEyePos.z = mPos.z;
+          const bPos =
+            povZenithLock === "sun1"
+              ? kin.sun1Pos
+              : povZenithLock === "sun2"
+              ? kin.sun2Pos
+              : povZenithLock === "moon1"
+              ? lunarKin.moon1Pos
+              : lunarKin.moon2Pos;
+          const bAngle =
+            povZenithLock === "sun1"
+              ? kin.sun1Angle
+              : povZenithLock === "sun2"
+              ? kin.sun2Angle
+              : povZenithLock === "moon1"
+              ? lunarKin.moon1Angle
+              : lunarKin.moon2Angle;
+          povEyePos.x = bPos.x;
+          povEyePos.y = getZenithGroundY(bPos.x, bPos.z, povBaseEyeY);
+          povEyePos.z = bPos.z;
           camera.position.copy(povEyePos);
           const sinT = Math.sin(POV_ZENITH_TILT_RAD);
           const cosT = Math.cos(POV_ZENITH_TILT_RAD);
-          tmpDir.set(Math.cos(mAngle) * sinT, cosT, Math.sin(mAngle) * sinT);
+          tmpDir.set(Math.cos(bAngle) * sinT, cosT, Math.sin(bAngle) * sinT);
           controls.target.copy(povEyePos).addScaledVector(tmpDir, POV_PIVOT_DIST);
           suppressDampingThisFrame = true;
         } else if (povPan.active) {
@@ -1567,7 +1582,7 @@ export function createCameraController(
 
     let desiredNear: number;
     if (povMode && povArrived) {
-      if (povZenithLock !== "none") {
+      if (povZenithLock !== "none" || povGaze !== "none" || camera.fov < 2.0) {
         desiredNear = POV_ZENITH_NEAR;
       } else {
         const distToSurface = Math.min(

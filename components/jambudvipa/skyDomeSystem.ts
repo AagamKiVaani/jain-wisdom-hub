@@ -81,8 +81,8 @@ const SKY_FRAGMENT_SHADER = `
     float seamMask = smoothstep(0.0, 0.025, up);
     float warmBand = exp(-up * 6.5) * seamMask;
     float roseBand = exp(-up * 3.4) * seamMask;
-    twiCol = mix(twiCol, uTwiHorizonRose, pow(sunAz, 1.8) * roseBand * 0.72);
-    twiCol = mix(twiCol, uTwiHorizonWarm, pow(sunAz, 3.6) * warmBand * 0.88);
+    twiCol = mix(twiCol, uTwiHorizonRose, pow(max(sunAz, 1e-4), 1.8) * roseBand * 0.72);
+    twiCol = mix(twiCol, uTwiHorizonWarm, pow(max(sunAz, 1e-4), 3.6) * warmBand * 0.88);
 
     // 4. Total solar eclipse sky (deep sapphire-indigo with whisper of warm amber at low elevation)
     vec3 ecCol = mix(uEcHorizon, uEcMid, smoothstep(0.0, 0.20, up));
@@ -94,15 +94,15 @@ const SKY_FRAGMENT_SHADER = `
     skyCol = mix(skyCol, twiCol, clamp(uTwilight * 0.88, 0.0, 0.92));
     skyCol = mix(skyCol, ecCol, clamp(uEclipseFactor * 0.94, 0.0, 0.96));
 
-    // 5. Soft Mie solar scatter halo around whichever Sun is above the horizon
+    // 5. Soft Mie solar scatter halo (low weights keep midday zenith crisp blue under ACESFilmic)
     float s1Vis = smoothstep(-0.04, 0.14, uSun1Dir.y);
     float s2Vis = smoothstep(-0.04, 0.14, uSun2Dir.y);
     float d1 = max(dot(dir, uSun1Dir), 0.0) * s1Vis;
     float d2 = max(dot(dir, uSun2Dir), 0.0) * s2Vis;
-    float dMax = max(d1, d2);
+    float dMax = max(max(d1, d2), 1e-4);
     float scatterStrength = uSunActive * (1.0 - uEclipseFactor * 0.92) * (0.22 + 0.78 * uDayFactor + 0.45 * uTwilight);
     vec3 scatterTint = mix(vec3(1.0, 0.72, 0.42), vec3(1.0, 0.97, 0.90), uDayFactor);
-    skyCol += scatterTint * (pow(dMax, 10.0) * 0.18 + pow(dMax, 72.0) * 0.34) * scatterStrength * seamMask;
+    skyCol += scatterTint * (pow(dMax, 10.0) * 0.018 + pow(dMax, 72.0) * 0.032) * scatterStrength * seamMask;
 
     // Lock exact horizon & ground-below hemisphere to uHazeColor for zero seam against distant ocean
     if (dir.y <= 0.0) {
@@ -270,7 +270,10 @@ export function createSkyDomeSystem(scene: THREE.Scene): SkyDomeController {
 
     const s1h = uniforms.uSun1Horiz.value;
     const s2h = uniforms.uSun2Horiz.value;
-    const sunAz = Math.max(Math.max(dxz * s1h.x + dzz * s1h.y, 0.0), Math.max(dxz * s2h.x + dzz * s2h.y, 0.0));
+    const sunAz = Math.max(
+      Math.max(dxz * s1h.x + dzz * s1h.y, 0.0),
+      Math.max(dxz * s2h.x + dzz * s2h.y, 0.0)
+    );
     const seamMask = THREE.MathUtils.smoothstep(up, 0.0, 0.025);
     const warmBand = Math.exp(-up * 6.5) * seamMask;
     const roseBand = Math.exp(-up * 3.4) * seamMask;
@@ -288,7 +291,7 @@ export function createSkyDomeSystem(scene: THREE.Scene): SkyDomeController {
     tmpSkyCol.lerp(tmpTwiCol, THREE.MathUtils.clamp(curTwilight * 0.88, 0.0, 0.92));
     tmpSkyCol.lerp(tmpEcCol, THREE.MathUtils.clamp(curEclipseFactor * 0.94, 0.0, 0.96));
 
-    // 5. Soft Mie solar scatter halo
+    // 5. Soft Mie solar scatter halo (exact mirror of SKY_FRAGMENT_SHADER)
     const s1d = uniforms.uSun1Dir.value;
     const s2d = uniforms.uSun2Dir.value;
     const s1Vis = THREE.MathUtils.smoothstep(s1d.y, -0.04, 0.14);
@@ -301,7 +304,7 @@ export function createSkyDomeSystem(scene: THREE.Scene): SkyDomeController {
       (1.0 - curEclipseFactor * 0.92) *
       (0.22 + 0.78 * curDayFactor + 0.45 * curTwilight);
     const scatterAmt =
-      (Math.pow(dMax, 10.0) * 0.18 + Math.pow(dMax, 72.0) * 0.34) * scatterStrength * seamMask;
+      (Math.pow(dMax, 10.0) * 0.018 + Math.pow(dMax, 72.0) * 0.032) * scatterStrength * seamMask;
     if (scatterAmt > 1e-6) {
       tmpScatterTint.copy(tmpScatterWarm).lerp(tmpScatterDay, curDayFactor);
       tmpSkyCol.r += tmpScatterTint.r * scatterAmt;
@@ -344,13 +347,17 @@ export function createSkyDomeSystem(scene: THREE.Scene): SkyDomeController {
 
     const rawDay = 1.0 - THREE.MathUtils.smoothstep(minAng, halfDayRad - angSoftIn, halfDayRad + angSoftOut);
     const sunActive = showSuns ? THREE.MathUtils.clamp(sunVisMul, 0, 1) : 0.0;
-    const dayFactor = Math.pow(rawDay, 1.25) * sunActive;
+    const eclipseCover = showSuns ? 1.0 - sunActive : 0.0;
+    // Perceptual curve keeps the sky bright blue through ~70% eclipse cover, plunging into
+    // deep sapphire between 80% and 100% (equals 1.0 whenever no eclipse is active).
+    const perceptualSun = showSuns ? Math.pow(sunActive, 0.30) : 0.0;
+    const dayFactor = Math.pow(rawDay, 1.25) * perceptualSun;
 
     const twilight =
-      Math.exp(-Math.pow((minAng - (halfDayRad - 0.04)) / twiSigma, 2.0)) * sunActive;
+      Math.exp(-Math.pow((minAng - (halfDayRad - 0.04)) / twiSigma, 2.0)) * perceptualSun;
 
-    // Smooth sapphire-indigo transition as Ketu moves from partial to total solar eclipse
-    const eclipseDepth = showSuns ? Math.pow(1.0 - sunActive, 1.8) : 0.0;
+    // Steep sapphire-indigo onset for deep partial & total solar eclipse
+    const eclipseDepth = showSuns ? Math.pow(eclipseCover, 4.5) : 0.0;
     const eclipseFactor = rawDay * eclipseDepth;
 
     const moonFactor = THREE.MathUtils.clamp(moonVisMul, 0, 1) * (1.0 - dayFactor);
@@ -375,7 +382,7 @@ export function createSkyDomeSystem(scene: THREE.Scene): SkyDomeController {
     curTwilight = twilight;
     curEclipseFactor = eclipseFactor;
     curMoonFactor = moonFactor;
-    curSunActive = sunActive;
+    curSunActive = perceptualSun;
     curAtmoStrength = atmoStrength;
 
     out.dayFactor = dayFactor;
@@ -400,7 +407,7 @@ export function createSkyDomeSystem(scene: THREE.Scene): SkyDomeController {
       uniforms.uTwilight.value = twilight;
       uniforms.uEclipseFactor.value = eclipseFactor;
       uniforms.uMoonFactor.value = moonFactor;
-      uniforms.uSunActive.value = sunActive;
+      uniforms.uSunActive.value = perceptualSun;
       uniforms.uHazeColor.value.copy(hazeColor);
     }
 

@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
-  BHARATA_GROUND_Y,
   CAMERA_PRESETS,
   CAMERA_PRESET_GROUPS,
   ECLIPSE_CYCLE_TITHIS,
@@ -36,6 +35,7 @@ import {
   computeLunarKinematics,
   computeLunarPhaseInfo,
   computeSolarKinematics,
+  computeSunAutoScale,
   dayToLunarVithi,
   formatBharataClock,
   formatBharataMoon,
@@ -62,6 +62,7 @@ import { loadJambudvipaWorld } from "./jambudvipa/worldLoader";
 import {
   POV_DEFAULT_FOV,
   createCameraController,
+  getZenithGroundY,
   type CameraController,
   type PovGazeTarget,
   type PovZenithBody,
@@ -82,6 +83,7 @@ import type {
 type DrawerTab = "layers" | "inspect" | "eclipses";
 type TimelineMode = "2day" | "year";
 type MoonSeqMode = "locked" | "manual";
+type EclipsePovKind = "solar" | "lunar";
 
 type MoonPhaseSeqState = {
   active: boolean;
@@ -99,6 +101,37 @@ type MoonPhaseUiState = {
   active: boolean;
   mode: MoonSeqMode;
   activeMoon: 0 | 1;
+};
+
+type EclipseClockSnapshot = {
+  simHour48: number;
+  yearDay: number;
+  vithi: number;
+  unwrappedTithi: number;
+  lunarDayProg: number;
+  lunarVithi: number;
+  starLeadRad: number;
+  nakLeadRad: number;
+  grahaLeadRads: number[];
+  minorGrahaLeadRad: number;
+  parvaRahuLeadRad: number;
+  ketuLeadRad: number;
+};
+
+type EclipsePovState = {
+  active: boolean;
+  kind: EclipsePovKind;
+  mode: MoonSeqMode;
+  activeTwin: 0 | 1;
+  peak: EclipseClockSnapshot | null;
+  autoPausedByDrag: boolean;
+};
+
+type EclipsePovUiState = {
+  active: boolean;
+  kind: EclipsePovKind;
+  mode: MoonSeqMode;
+  activeTwin: 0 | 1;
 };
 
 type LockableOrientation = ScreenOrientation & {
@@ -135,13 +168,15 @@ const EVENT_POV_IDS = new Set([
   "pov_bharata_lunar_eclipse",
 ]);
 
-// Ground-level 0 deg zenith-lock constants (camera stays 878 Y below the rigid 3D Moon hemisphere)
+// Ground-level 0 deg zenith-lock constants (camera stays ~798 Y below Sun / ~878 Y below Moon)
 const BHARATA_ANGLE = Math.PI * 0.5;
-const ARYAKHANDA_Z = 49.85;
-const MOON_PHASE_GROUND_Y = 0.002; // 2 Yojanas above Citra-Prthvi (878 Y below 880 Y Moon)
-const MOON_ZENITH_FOV_AUTO = 4.0; // Frames the ~0.61 deg Auto Moon at ~15% of viewport height
-const MOON_ZENITH_FOV_TRUE = 0.4; // Frames the ~0.06 deg True 1:1 Moon at ~15% of viewport height
+const MOON_PHASE_GROUND_Y = 0.002; // 2 Yojanas above Citra-Prthvi
+const MOON_ZENITH_FOV_AUTO = 4.0; // Frames Auto Sun/Moon (~0.53-0.61 deg) cleanly in viewport
+const MOON_ZENITH_FOV_TRUE = 0.4; // Frames True 1:1 Sun/Moon (~0.056-0.06 deg) cleanly in viewport
 const MOON_PHASE_PLAY_SPEED = 3.0; // ~5 real seconds per Tithi when Play is pressed
+const ECLIPSE_SPEED_AUTO = 0.02; // ~1.7s lead-in, ~14s full transit in Auto mode
+const ECLIPSE_SPEED_TRUE = 0.002; // ~1.8s lead-in, ~14.8s full transit, ~1.5s totality in True 1:1
+const ECLIPSE_LEAD_MULT = 1.25; // Start 25% outside first contact so ingress is clearly visible
 
 const RITU_TICKS = ["Varṣā", "Śarad", "Hemanta", "Śiśira", "Vasanta", "Grīṣma"] as const;
 const ECLIPSE_LEAD_PER_TITHI = Math.PI / ECLIPSE_CYCLE_TITHIS;
@@ -155,6 +190,14 @@ function formatGazeLabel(gaze: PovGazeTarget): string {
   if (gaze === "sun2") return "☀2";
   if (gaze === "moon1") return "☽1";
   if (gaze === "moon2") return "☽2";
+  return "";
+}
+
+function formatZenithLabel(body: PovZenithBody): string {
+  if (body === "sun1") return "☀1";
+  if (body === "sun2") return "☀2";
+  if (body === "moon1") return "☽1";
+  if (body === "moon2") return "☽2";
   return "";
 }
 
@@ -177,6 +220,38 @@ function formatPakshaLabel(displayTithi: number): string {
   if (t === 30) return "Amāvasyā";
   if (t < 15) return `Śukla ${t}`;
   return `Kṛṣṇa ${t - 15}`;
+}
+
+function captureClockSnapshot(s: SimState): EclipseClockSnapshot {
+  return {
+    simHour48: s.simHour48,
+    yearDay: s.yearDay,
+    vithi: s.vithi,
+    unwrappedTithi: s.unwrappedTithi,
+    lunarDayProg: s.lunarDayProg,
+    lunarVithi: s.lunarVithi,
+    starLeadRad: s.starLeadRad,
+    nakLeadRad: s.nakLeadRad,
+    grahaLeadRads: [...s.grahaLeadRads],
+    minorGrahaLeadRad: s.minorGrahaLeadRad,
+    parvaRahuLeadRad: s.parvaRahuLeadRad,
+    ketuLeadRad: s.ketuLeadRad,
+  };
+}
+
+function restoreClockSnapshot(s: SimState, snap: EclipseClockSnapshot) {
+  s.simHour48 = snap.simHour48;
+  s.yearDay = snap.yearDay;
+  s.vithi = snap.vithi;
+  s.unwrappedTithi = snap.unwrappedTithi;
+  s.lunarDayProg = snap.lunarDayProg;
+  s.lunarVithi = snap.lunarVithi;
+  s.starLeadRad = snap.starLeadRad;
+  s.nakLeadRad = snap.nakLeadRad;
+  s.grahaLeadRads = [...snap.grahaLeadRads];
+  s.minorGrahaLeadRad = snap.minorGrahaLeadRad;
+  s.parvaRahuLeadRad = snap.parvaRahuLeadRad;
+  s.ketuLeadRad = snap.ketuLeadRad;
 }
 
 function createDefaultSimState(): SimState {
@@ -638,7 +713,7 @@ export default function JambudvipaViewer() {
   const povActiveRef = useRef(false);
   const povRealSkyRef = useRef(true);
   const povZenithLockRef = useRef<PovZenithBody>("none");
-  const showRahuRealSkyRef = useRef(false); // Real-life default: Rahu blends into the live sky color
+  const showRahuRealSkyRef = useRef(false); // Real-life default: Rahu/Ketu blend into the live sky color
   const activePresetRef = useRef("orbital");
   const moonPhaseSeqRef = useRef<MoonPhaseSeqState>({
     active: false,
@@ -650,6 +725,14 @@ export default function JambudvipaViewer() {
     animStartTithi: 16.0,
     animTargetTithi: 16.0,
     animLastTithi: 16.0,
+  });
+  const eclipsePovRef = useRef<EclipsePovState>({
+    active: false,
+    kind: "solar",
+    mode: "locked",
+    activeTwin: 0,
+    peak: null,
+    autoPausedByDrag: false,
   });
 
   const initialHud = useMemo(() => computeInitialHud(createDefaultSimState()), []);
@@ -685,6 +768,12 @@ export default function JambudvipaViewer() {
     active: false,
     mode: "locked",
     activeMoon: 0,
+  });
+  const [eclipsePovUi, setEclipsePovUi] = useState<EclipsePovUiState>({
+    active: false,
+    kind: "solar",
+    mode: "locked",
+    activeTwin: 0,
   });
   const [zenithBelowYUI, setZenithBelowYUI] = useState(878);
 
@@ -737,14 +826,27 @@ export default function JambudvipaViewer() {
     setShowRahuRealSkyState(next);
   };
 
-  const stopMoonPhaseSeq = () => {
+  const stopMoonPhaseSeq = (releaseZenith = true) => {
     const seq = moonPhaseSeqRef.current;
     seq.animActive = false;
     if (seq.active) {
       seq.active = false;
       setMoonPhaseUi((prev) => (prev.active ? { ...prev, active: false } : prev));
     }
-    if (povZenithLockRef.current !== "none") {
+    if (releaseZenith && povZenithLockRef.current !== "none") {
+      camCtrlRef.current?.setPovZenithLock("none");
+    }
+  };
+
+  const stopEclipsePov = (releaseZenith = true) => {
+    const ec = eclipsePovRef.current;
+    ec.autoPausedByDrag = false;
+    if (ec.active) {
+      ec.active = false;
+      ec.peak = null;
+      setEclipsePovUi((prev) => (prev.active ? { ...prev, active: false } : prev));
+    }
+    if (releaseZenith && povZenithLockRef.current !== "none") {
       camCtrlRef.current?.setPovZenithLock("none");
     }
   };
@@ -819,6 +921,37 @@ export default function JambudvipaViewer() {
     const nakBaseAngle = sun1Angle + s.nakLeadRad;
     const mNak = getNakshatraForBody(nakBaseAngle, moon1Angle);
     const sNak = getNakshatraForBody(nakBaseAngle, sun1Angle);
+    const lunarR = lunarVithiToRadius(s.lunarVithi);
+    const solarR = solarVithiToRadius(s.vithi);
+
+    let sunHostROverride: number | undefined;
+    let moonHostROverride: number | undefined;
+    const camPos = camCtrlRef.current?.controls.object.position;
+    if (
+      camPos &&
+      povActiveRef.current &&
+      povRealSkyRef.current &&
+      !s.fullBright &&
+      camPos.y < 1.5 &&
+      !s.trueDiscScale
+    ) {
+      const s1x = solarR * Math.cos(sun1Angle);
+      const s1z = solarR * Math.sin(sun1Angle);
+      const sunDist = Math.min(
+        Math.hypot(camPos.x - s1x, camPos.y - SUN_Y, camPos.z - s1z),
+        Math.hypot(camPos.x + s1x, camPos.y - SUN_Y, camPos.z + s1z)
+      );
+      sunHostROverride = computeSunAutoScale(sunDist, true);
+
+      const m1x = lunarR * Math.cos(moon1Angle);
+      const m1z = lunarR * Math.sin(moon1Angle);
+      const moonDist = Math.min(
+        Math.hypot(camPos.x - m1x, camPos.y - MOON_Y, camPos.z - m1z),
+        Math.hypot(camPos.x + m1x, camPos.y - MOON_Y, camPos.z + m1z)
+      );
+      moonHostROverride = computeSunAutoScale(moonDist, true) * MOON_TO_SUN_RATIO;
+    }
+
     setSepDegUI(tithiToSeparationDeg(s.unwrappedTithi));
     setOverheadMoonUI(formatBharataMoon(sun1Angle, s.unwrappedTithi, s.showMoons));
     setPhaseKalasUI(computeLunarPhaseInfo(s.unwrappedTithi).displayVisibleKalas);
@@ -826,9 +959,11 @@ export default function JambudvipaViewer() {
       computeEclipseState(
         s.parvaRahuLeadRad,
         s.ketuLeadRad,
-        lunarVithiToRadius(s.lunarVithi),
-        solarVithiToRadius(s.vithi),
-        s.trueDiscScale
+        lunarR,
+        solarR,
+        s.trueDiscScale,
+        sunHostROverride,
+        moonHostROverride
       )
     );
     setNakHudUI(`☽ ${mNak.name} · ☀ ${sNak.name}`);
@@ -858,6 +993,7 @@ export default function JambudvipaViewer() {
   // Dedicated Moon Phases POV: strictly vertical 0 deg view from ground level (2 Y) directly below the Moon.
   // Rigid 3D ardha-golakara hemispheres project as exact circles with zero tilt, zero stickers, and zero parallax.
   const enterBharataMoonPhasesPov = () => {
+    stopEclipsePov(false);
     const s = simRef.current;
     // Snap to exact nearest integer Tithi so 15.0 = spotless Purnima and 30.0 = exact 1/16 Amavasya
     const snapped = Math.round(s.unwrappedTithi);
@@ -910,7 +1046,6 @@ export default function JambudvipaViewer() {
     closeAllPopovers();
     setPovRealSky(true);
     setActivePreset("pov_bharata_moon_phases");
-    syncClockUiFromRef();
 
     const zenithBody: PovZenithBody = activeMoon === 0 ? "moon1" : "moon2";
     const defaultFov = s.trueDiscScale ? MOON_ZENITH_FOV_TRUE : MOON_ZENITH_FOV_AUTO;
@@ -919,6 +1054,9 @@ export default function JambudvipaViewer() {
       [mx + Math.cos(mAngle) * 0.002, MOON_Y, mz + Math.sin(mAngle) * 0.002],
       { fov: defaultFov, zenithLock: zenithBody, instant: true }
     );
+    const eyeY = getZenithGroundY(mx, mz, MOON_PHASE_GROUND_Y);
+    setZenithBelowYUI(Math.max(0, Math.round((MOON_Y - eyeY) * 1000)));
+    syncClockUiFromRef();
   };
 
   // Step smoothly to the previous (-1) or next (+1) exact integer Tithi, alternating Moon 1 <-> Moon 2
@@ -998,34 +1136,124 @@ export default function JambudvipaViewer() {
     camCtrlRef.current?.setPovZenithLock(seq.activeMoon === 0 ? "moon1" : "moon2");
   };
 
-  // Dedicated Bharata Ksetra POV: search natural 6-month cycles for the next eclipse culminating over Bharata
-  const enterBharataEclipsePov = (which: "lunar" | "solar") => {
-    stopMoonPhaseSeq();
+  // Restore a saved exact-peak eclipse snapshot and rewind 1.25x the live real-sky contact radius
+  const positionEclipseFromPeak = (
+    which: EclipsePovKind,
+    twin: 0 | 1,
+    peak: EclipseClockSnapshot,
+    autoPlay: boolean,
+    resetFov: boolean
+  ) => {
     const s = simRef.current;
     const isLunar = which === "lunar";
+    restoreClockSnapshot(s, peak);
 
+    const peakSun1 = (s.simHour48 / 48) * Math.PI * 2;
+    const peakMoon1 = peakSun1 - (s.unwrappedTithi / 30) * Math.PI;
+    const peakAngle = (isLunar ? peakMoon1 : peakSun1) + twin * Math.PI;
     const orbitR = isLunar ? lunarVithiToRadius(s.lunarVithi) : solarVithiToRadius(s.vithi);
+    const hostAlt = isLunar ? MOON_Y : SUN_Y;
+    const px = orbitR * Math.cos(peakAngle);
+    const pz = orbitR * Math.sin(peakAngle);
+    const peakEyeY = getZenithGroundY(px, pz, MOON_PHASE_GROUND_Y);
+    const overheadDist = Math.max(0.05, hostAlt - peakEyeY);
+
     const hostR = s.trueDiscScale
       ? isLunar
         ? MOON_TRUE_R
         : SUN_TRUE_R
       : isLunar
-      ? SUN_AUTO_MIN_R * MOON_TO_SUN_RATIO
-      : SUN_AUTO_MIN_R;
+      ? computeSunAutoScale(overheadDist, true) * MOON_TO_SUN_RATIO
+      : computeSunAutoScale(overheadDist, true);
     const occR = isLunar
       ? hostR * (RAHU_TRUE_R / MOON_TRUE_R)
       : hostR * (KETU_TRUE_R / SUN_TRUE_R);
     const contactTithis = ((hostR + occR) / orbitR) / ECLIPSE_LEAD_PER_TITHI;
+    const leadBefore = contactTithis * ECLIPSE_LEAD_MULT;
+
+    advanceClockBySolarDays(s, -leadBefore / TITHIS_PER_SOLAR_DAY);
+
+    if (isLunar) {
+      s.showMoons = true;
+      setShowMoons(true);
+    } else {
+      s.showSuns = true;
+      setShowSuns(true);
+    }
+    const targetSpeed = s.trueDiscScale ? ECLIPSE_SPEED_TRUE : ECLIPSE_SPEED_AUTO;
+    s.showRahuKetu = true;
+    s.fullBright = false;
+    s.yearSim = false;
+    s.speed = targetSpeed;
+    s.playing = autoPlay;
+    s.trackTarget = "none";
+
+    const curSun1 = (s.simHour48 / 48) * Math.PI * 2;
+    const curMoon1 = curSun1 - (s.unwrappedTithi / 30) * Math.PI;
+    const curAngle = (isLunar ? curMoon1 : curSun1) + twin * Math.PI;
+    const curR = isLunar ? lunarVithiToRadius(s.lunarVithi) : solarVithiToRadius(s.vithi);
+    const bx = curR * Math.cos(curAngle);
+    const bz = curR * Math.sin(curAngle);
+    const zenithBody: PovZenithBody = isLunar
+      ? twin === 0
+        ? "moon1"
+        : "moon2"
+      : twin === 0
+      ? "sun1"
+      : "sun2";
+
+    eclipsePovRef.current = {
+      active: true,
+      kind: which,
+      mode: "locked",
+      activeTwin: twin,
+      peak,
+      autoPausedByDrag: false,
+    };
+
+    setEclipsePovUi({ active: true, kind: which, mode: "locked", activeTwin: twin });
+    setShowRahuKetu(true);
+    setFullBright(false);
+    setYearSim(false);
+    setTimelineMode("2day");
+    setSpeed(targetSpeed);
+    setPlaying(autoPlay);
+    setTrackTarget("none");
+    setPanelOpen(false);
+    closeAllPopovers();
+    setPovRealSky(true);
+    setActivePreset(isLunar ? "pov_bharata_lunar_eclipse" : "pov_bharata_solar_eclipse");
+
+    const defaultFov = s.trueDiscScale ? MOON_ZENITH_FOV_TRUE : MOON_ZENITH_FOV_AUTO;
+    if (resetFov) {
+      camCtrlRef.current?.enterPovAt(
+        [bx, MOON_PHASE_GROUND_Y, bz],
+        [bx + Math.cos(curAngle) * 0.002, hostAlt, bz + Math.sin(curAngle) * 0.002],
+        { fov: defaultFov, zenithLock: zenithBody, instant: true }
+      );
+    } else {
+      camCtrlRef.current?.setPovZenithLock(zenithBody);
+    }
+    const eyeY = getZenithGroundY(bx, bz, MOON_PHASE_GROUND_Y);
+    setZenithBelowYUI(Math.max(0, Math.round((hostAlt - eyeY) * 1000)));
+    syncClockUiFromRef();
+  };
+
+  // Dedicated Bharata Ksetra POV: search natural 6-month cycles for the next eclipse culminating over Bharata,
+  // then zenith-lock 0 deg straight underneath so Auto-mode distance stays constant across the full transit.
+  const enterBharataEclipsePov = (which: EclipsePovKind) => {
+    stopMoonPhaseSeq(false);
+    const s = simRef.current;
+    const isLunar = which === "lunar";
 
     const remRad = isLunar
       ? (Math.PI - (((s.parvaRahuLeadRad % Math.PI) + Math.PI) % Math.PI)) % Math.PI
       : ((s.ketuLeadRad % Math.PI) + Math.PI) % Math.PI;
     const baseRemTithis = remRad / ECLIPSE_LEAD_PER_TITHI;
-    const minLeadTithis = contactTithis * 2 + 0.5;
+    const minLeadTithis = 0.05;
 
     let bestCenterTithis = baseRemTithis + ECLIPSE_CYCLE_TITHIS;
     let bestErr = Infinity;
-    let bestAngle = BHARATA_ANGLE;
     let bestTwin: 0 | 1 = 0;
 
     for (let k = 0; k <= 32; k++) {
@@ -1043,63 +1271,64 @@ export default function JambudvipaViewer() {
       if (err < bestErr) {
         bestErr = err;
         bestCenterTithis = candTithis;
-        bestAngle = e0 <= e1 ? a0 : a1;
         bestTwin = e0 <= e1 ? 0 : 1;
         if (err <= 0.055) break;
       }
     }
 
-    const leadBefore = s.trueDiscScale ? contactTithis * 0.35 : contactTithis * 1.15;
-    const dTithis = Math.max(0, bestCenterTithis - leadBefore);
-    advanceClockBySolarDays(s, dTithis / TITHIS_PER_SOLAR_DAY);
+    advanceClockBySolarDays(s, bestCenterTithis / TITHIS_PER_SOLAR_DAY);
+    const peak = captureClockSnapshot(s);
+    positionEclipseFromPeak(which, bestTwin, peak, !s.trueDiscScale, true);
+  };
 
-    if (isLunar) {
-      s.showMoons = true;
-      setShowMoons(true);
-    } else {
-      s.showSuns = true;
-      setShowSuns(true);
+  const replayEclipse = () => {
+    const ec = eclipsePovRef.current;
+    if (!ec.active || !ec.peak) return;
+    positionEclipseFromPeak(ec.kind, ec.activeTwin, ec.peak, true, true);
+  };
+
+  const switchEclipseTwin = () => {
+    const ec = eclipsePovRef.current;
+    if (!ec.active) return;
+    const nextTwin: 0 | 1 = ec.activeTwin === 0 ? 1 : 0;
+    ec.activeTwin = nextTwin;
+    ec.mode = "locked";
+    if (ec.autoPausedByDrag) {
+      ec.autoPausedByDrag = false;
+      simRef.current.playing = true;
+      setPlaying(true);
     }
-    s.showRahuKetu = true;
-    s.fullBright = false;
-    s.yearSim = false;
-    s.speed = 0.05;
-    s.playing = !s.trueDiscScale;
-    s.trackTarget = "none";
+    setEclipsePovUi({ active: true, kind: ec.kind, mode: "locked", activeTwin: nextTwin });
+    const zenithBody: PovZenithBody =
+      ec.kind === "lunar"
+        ? nextTwin === 0
+          ? "moon1"
+          : "moon2"
+        : nextTwin === 0
+        ? "sun1"
+        : "sun2";
+    camCtrlRef.current?.setPovZenithLock(zenithBody);
+  };
 
-    const eyeX = THREE.MathUtils.clamp(50.0 * Math.cos(bestAngle), -2.8, 2.8);
-    const gaze: PovGazeTarget = isLunar
-      ? bestTwin === 0
-        ? "moon1"
-        : "moon2"
-      : bestTwin === 0
-      ? "sun1"
-      : "sun2";
-
-    const curSun1 = (s.simHour48 / 48) * Math.PI * 2;
-    const curMoon1 = curSun1 - (s.unwrappedTithi / 30) * Math.PI;
-    const curAngle = (isLunar ? curMoon1 : curSun1) + bestTwin * Math.PI;
-    const curR = isLunar ? lunarVithiToRadius(s.lunarVithi) : solarVithiToRadius(s.vithi);
-    const curY = isLunar ? MOON_Y : SUN_Y;
-
-    setShowRahuKetu(true);
-    setFullBright(false);
-    setYearSim(false);
-    setTimelineMode("2day");
-    setSpeed(0.05);
-    setPlaying(s.playing);
-    setTrackTarget("none");
-    setPanelOpen(false);
-    closeAllPopovers();
-    setPovRealSky(true);
-    setActivePreset(isLunar ? "pov_bharata_lunar_eclipse" : "pov_bharata_solar_eclipse");
-    syncClockUiFromRef();
-
-    camCtrlRef.current?.enterPovAt(
-      [eyeX, BHARATA_GROUND_Y, ARYAKHANDA_Z],
-      [curR * Math.cos(curAngle), curY, curR * Math.sin(curAngle)],
-      { fov: s.trueDiscScale ? 6 : 26, gaze, instant: true }
-    );
+  const resumeEclipseLock = () => {
+    const ec = eclipsePovRef.current;
+    if (!ec.active) return;
+    ec.mode = "locked";
+    if (ec.autoPausedByDrag) {
+      ec.autoPausedByDrag = false;
+      simRef.current.playing = true;
+      setPlaying(true);
+    }
+    setEclipsePovUi({ active: true, kind: ec.kind, mode: "locked", activeTwin: ec.activeTwin });
+    const zenithBody: PovZenithBody =
+      ec.kind === "lunar"
+        ? ec.activeTwin === 0
+          ? "moon1"
+          : "moon2"
+        : ec.activeTwin === 0
+        ? "sun1"
+        : "sun2";
+    camCtrlRef.current?.setPovZenithLock(zenithBody);
   };
 
   const goToPreset = (preset: CameraPreset) => {
@@ -1117,6 +1346,7 @@ export default function JambudvipaViewer() {
     }
 
     stopMoonPhaseSeq();
+    stopEclipsePov();
     simRef.current.trackTarget = "none";
     setTrackTarget("none");
     setActivePreset(preset.id);
@@ -1129,6 +1359,7 @@ export default function JambudvipaViewer() {
 
   const exitPovMode = () => {
     stopMoonPhaseSeq();
+    stopEclipsePov();
     camCtrlRef.current?.exitPov();
     setActivePreset("none");
   };
@@ -1144,6 +1375,7 @@ export default function JambudvipaViewer() {
 
   const resetSimulation = () => {
     stopMoonPhaseSeq();
+    stopEclipsePov();
     const fresh = createDefaultSimState();
     const hud = computeInitialHud(fresh);
     simRef.current = fresh;
@@ -1203,6 +1435,7 @@ export default function JambudvipaViewer() {
 
   const togglePlay = () => {
     const next = !simRef.current.playing;
+    eclipsePovRef.current.autoPausedByDrag = false;
     if (next) {
       moonPhaseSeqRef.current.animActive = false;
     }
@@ -1427,9 +1660,18 @@ export default function JambudvipaViewer() {
     const next = !simRef.current.trueDiscScale;
     simRef.current.trueDiscScale = next;
     setTrueDiscScale(next);
-    // Keep the Moon framed at ~15% viewport height when switching Auto <-> 1:1 while zenith-locked
-    if (povZenithLockRef.current !== "none") {
+    // Keep the Sun/Moon framed consistently when switching Auto <-> 1:1, whether locked or unlocked
+    if (
+      povZenithLockRef.current !== "none" ||
+      moonPhaseSeqRef.current.active ||
+      eclipsePovRef.current.active
+    ) {
       camCtrlRef.current?.setPovFov(next ? MOON_ZENITH_FOV_TRUE : MOON_ZENITH_FOV_AUTO);
+    }
+    if (eclipsePovRef.current.active) {
+      const nextSpeed = next ? ECLIPSE_SPEED_TRUE : ECLIPSE_SPEED_AUTO;
+      simRef.current.speed = nextSpeed;
+      setSpeed(nextSpeed);
     }
     syncMoonHud();
   };
@@ -1468,6 +1710,7 @@ export default function JambudvipaViewer() {
     }
     if (next !== "none") {
       stopMoonPhaseSeq();
+      stopEclipsePov();
       setActivePreset(
         typeof next === "object"
           ? next.kind === "rahuKetu"
@@ -1484,6 +1727,7 @@ export default function JambudvipaViewer() {
 
   const inspectNakshatra = (index: number, explicitPair?: MoonPair) => {
     stopMoonPhaseSeq();
+    stopEclipsePov();
     if (!simRef.current.showNakshatras) {
       simRef.current.showNakshatras = true;
       setShowNakshatras(true);
@@ -1499,6 +1743,7 @@ export default function JambudvipaViewer() {
 
   const inspectGraha = (index: number, explicitPair?: MoonPair) => {
     stopMoonPhaseSeq();
+    stopEclipsePov();
     if (!simRef.current.showGrahas) {
       simRef.current.showGrahas = true;
       setShowGrahas(true);
@@ -1520,6 +1765,7 @@ export default function JambudvipaViewer() {
 
   const inspectRahuKetu = (rk: RahuKetuKind, explicitPair?: MoonPair) => {
     stopMoonPhaseSeq();
+    stopEclipsePov();
     if (!simRef.current.showRahuKetu) {
       simRef.current.showRahuKetu = true;
       setShowRahuKetu(true);
@@ -1550,6 +1796,7 @@ export default function JambudvipaViewer() {
 
   const jumpToEclipse = (which: "lunar" | "solar") => {
     stopMoonPhaseSeq();
+    stopEclipsePov();
     const s = simRef.current;
     const isLunar = which === "lunar";
 
@@ -1762,6 +2009,22 @@ export default function JambudvipaViewer() {
             seq.mode = "manual";
             setMoonPhaseUi({ active: true, mode: "manual", activeMoon: seq.activeMoon });
           }
+          const ec = eclipsePovRef.current;
+          if (ec.active && ec.mode !== "manual") {
+            ec.mode = "manual";
+            // Auto-pause on drag inside Ground POV eclipses so the Sun/Moon stays framed
+            if (simRef.current.playing) {
+              simRef.current.playing = false;
+              setPlaying(false);
+              ec.autoPausedByDrag = true;
+            }
+            setEclipsePovUi({
+              active: true,
+              kind: ec.kind,
+              mode: "manual",
+              activeTwin: ec.activeTwin,
+            });
+          }
         },
         onAutoRotateChange: (active) => setAutoRotateState(active),
       }
@@ -1885,18 +2148,6 @@ export default function JambudvipaViewer() {
       computeLunarKinematics(kin.sun1Angle, s.unwrappedTithi, s.lunarVithi, lunarKin);
 
       const nakBaseAngle = kin.sun1Angle + s.nakLeadRad;
-      const phase = computeLunarPhaseInfo(s.unwrappedTithi);
-      const eclipse = computeEclipseState(
-        s.parvaRahuLeadRad,
-        s.ketuLeadRad,
-        lunarKin.lunarR,
-        kin.solarR,
-        s.trueDiscScale
-      );
-      const moonVisMul = s.showRahuKetu ? (phase.visibleKalas / 16) * (1 - eclipse.lunarCover) : 1.0;
-      const sunVisMul = s.showRahuKetu ? 1 - eclipse.solarCover : 1.0;
-      const moonMul = s.showMoons ? moonVisMul : 0.0;
-
       const useRealSky = povActiveRef.current && povRealSkyRef.current;
       const groundRealSky = useRealSky && !s.fullBright && camera.position.y < 1.5;
 
@@ -1914,8 +2165,37 @@ export default function JambudvipaViewer() {
         groundRealSky
       );
 
-      // Re-evaluate altitude after camera update for instant POV entry consistency
+      // Re-evaluate altitude after camera update and match eclipse coverage to rendered disc radii
       const finalGroundRealSky = useRealSky && !s.fullBright && camera.position.y < 1.5;
+      let sunHostROverride: number | undefined;
+      let moonHostROverride: number | undefined;
+      if (finalGroundRealSky && !s.trueDiscScale) {
+        const sunDist = Math.min(
+          camera.position.distanceTo(kin.sun1Pos),
+          camera.position.distanceTo(kin.sun2Pos)
+        );
+        sunHostROverride = computeSunAutoScale(sunDist, true);
+        const moonDist = Math.min(
+          camera.position.distanceTo(lunarKin.moon1Pos),
+          camera.position.distanceTo(lunarKin.moon2Pos)
+        );
+        moonHostROverride = computeSunAutoScale(moonDist, true) * MOON_TO_SUN_RATIO;
+      }
+
+      const phase = computeLunarPhaseInfo(s.unwrappedTithi);
+      const eclipse = computeEclipseState(
+        s.parvaRahuLeadRad,
+        s.ketuLeadRad,
+        lunarKin.lunarR,
+        kin.solarR,
+        s.trueDiscScale,
+        sunHostROverride,
+        moonHostROverride
+      );
+      const moonVisMul = s.showRahuKetu ? (phase.visibleKalas / 16) * (1 - eclipse.lunarCover) : 1.0;
+      const sunVisMul = s.showRahuKetu ? 1 - eclipse.solarCover : 1.0;
+      const moonMul = s.showMoons ? moonVisMul : 0.0;
+
       const sky = skyDome.update(
         kin,
         camera.position,
@@ -1927,7 +2207,7 @@ export default function JambudvipaViewer() {
       );
       const hideDaytimeFaint = finalGroundRealSky && sky.dayFactor > 0.42 && sky.atmoStrength > 0.5;
       const hideDaytimeStars = finalGroundRealSky && sky.dayFactor > 0.62 && sky.atmoStrength > 0.65;
-      // Hide inflated Nakshatra/Graha bowls while locked straight under the Moon in Real Sky mode
+      // Hide inflated Nakshatra/Graha bowls while locked straight under a Sun or Moon in Real Sky mode
       const hideZenithClutter = povZenithLockRef.current !== "none" && finalGroundRealSky;
       const rahuSkyCamo = finalGroundRealSky && !showRahuRealSkyRef.current;
 
@@ -2028,7 +2308,9 @@ export default function JambudvipaViewer() {
       renderer.render(scene, camera);
 
       const now = performance.now();
-      if (now - lastUiSync > 200) {
+      const syncIntervalMs =
+        eclipse.lunarActive || eclipse.solarActive || eclipsePovRef.current.active ? 60 : 200;
+      if (now - lastUiSync > syncIntervalMs) {
         lastUiSync = now;
         if (Math.abs(s.simHour48 - lastUiHour) > 0.008) {
           lastUiHour = s.simHour48;
@@ -2039,7 +2321,10 @@ export default function JambudvipaViewer() {
           setUnwrappedTithiUI(s.unwrappedTithi);
         }
         if (povZenithLockRef.current !== "none") {
-          const nextBelowY = Math.max(0, Math.round((MOON_Y - camera.position.y) * 1000));
+          const isSunLock =
+            povZenithLockRef.current === "sun1" || povZenithLockRef.current === "sun2";
+          const targetAlt = isSunLock ? SUN_Y : MOON_Y;
+          const nextBelowY = Math.max(0, Math.round((targetAlt - camera.position.y) * 1000));
           if (Math.abs(nextBelowY - lastUiZenithBelowY) >= 2) {
             lastUiZenithBelowY = nextBelowY;
             setZenithBelowYUI(nextBelowY);
@@ -2076,9 +2361,11 @@ export default function JambudvipaViewer() {
           setLunarVithiUI(nextLunarVithi);
         }
 
-        const eclipseKey = `${Math.round(eclipse.lunarCover * 100)}_${Math.round(
-          eclipse.solarCover * 100
-        )}_${Math.round(eclipse.lunarDaysUntil)}_${Math.round(eclipse.solarDaysUntil)}`;
+        const eclipseKey = `${eclipse.lunarActive ? 1 : 0}_${eclipse.solarActive ? 1 : 0}_${Math.round(
+          eclipse.lunarCover * 100
+        )}_${Math.round(eclipse.solarCover * 100)}_${Math.round(
+          eclipse.lunarDaysUntil
+        )}_${Math.round(eclipse.solarDaysUntil)}`;
         if (eclipseKey !== lastUiEclipseKey) {
           lastUiEclipseKey = eclipseKey;
           setEclipseUI(eclipse);
@@ -2153,9 +2440,12 @@ export default function JambudvipaViewer() {
 
   const bharataClock = formatBharataClock(simHourUI, vithiUI);
   const isZenithLocked = povZenithLock !== "none";
-  const zenithMoonIdx = povZenithLock === "moon2" ? 1 : 0;
-  const zenithLocalHour48 =
-    (((12 + unwrappedTithiUI * 0.8 - zenithMoonIdx * 24) % 48) + 48) % 48;
+  const isSunZenithLocked = povZenithLock === "sun1" || povZenithLock === "sun2";
+  const zenithLocalHour48 = isSunZenithLocked
+    ? povZenithLock === "sun2"
+      ? 36.0
+      : 12.0
+    : (((12 + unwrappedTithiUI * 0.8 - (povZenithLock === "moon2" ? 24 : 0)) % 48) + 48) % 48;
   const zenithClock = formatBharataClock(zenithLocalHour48, vithiUI);
   const headerClock = isZenithLocked ? zenithClock : bharataClock;
 
@@ -2166,7 +2456,7 @@ export default function JambudvipaViewer() {
   const isMeruSummitPov = activePreset === "pov_meru_summit";
 
   const defaultPovFov =
-    povZenithLock !== "none"
+    povZenithLock !== "none" || moonPhaseUi.active || eclipsePovUi.active
       ? trueDiscScale
         ? MOON_ZENITH_FOV_TRUE
         : MOON_ZENITH_FOV_AUTO
@@ -2215,6 +2505,21 @@ export default function JambudvipaViewer() {
   const lunarEclipsePct = Math.round(eclipseUI.lunarCover * 100);
   const solarEclipsePct = Math.round(eclipseUI.solarCover * 100);
   const hasActiveEclipse = showRahuKetu && (eclipseUI.lunarActive || eclipseUI.solarActive);
+
+  const isSolarEcPov = eclipsePovUi.kind === "solar";
+  const ecPovPct = isSolarEcPov ? solarEclipsePct : lunarEclipsePct;
+  const ecPovActiveNow = showRahuKetu && (isSolarEcPov ? eclipseUI.solarActive : eclipseUI.lunarActive);
+  const ecPovDaysUntil = isSolarEcPov ? eclipseUI.solarDaysUntil : eclipseUI.lunarDaysUntil;
+  const ecPovStatusLabel = !showRahuKetu
+    ? `${isSolarEcPov ? "Ketu" : "Rāhu"} layer off`
+    : ecPovActiveNow
+    ? ecPovPct >= 100
+      ? "Totality · 100%"
+      : `${ecPovPct}% covered`
+    : ecPovDaysUntil > 100
+    ? "Complete"
+    : "Approaching";
+  const ecPovIcon = isSolarEcPov ? "☀" : "☽";
 
   const layerItems = [
     {
@@ -2340,7 +2645,7 @@ export default function JambudvipaViewer() {
 
       {!hudHidden && (
         <>
-          {/* Top-Left Collapsible Telemetry (switches to local solar clock under Moon while zenith-locked) */}
+          {/* Top-Left Collapsible Telemetry (switches to local solar clock while zenith-locked) */}
           <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 z-20 pointer-events-none max-w-[min(320px,calc(100vw-180px))]">
             <div className="pointer-events-auto bg-[#070b14]/82 backdrop-blur-xl border border-[#e5be73]/22 rounded-2xl px-3 py-2 shadow-[0_12px_36px_rgba(0,0,0,0.55)]">
               <button
@@ -2354,7 +2659,7 @@ export default function JambudvipaViewer() {
                   </span>
                   <span className="text-[10px] uppercase tracking-wider text-[#f2ede4]/80 font-medium truncate">
                     {isZenithLocked
-                      ? `Under ☽${zenithMoonIdx + 1}`
+                      ? `Under ${formatZenithLabel(povZenithLock)}`
                       : `Bharata · Day ${bharataClock.dayNum}`}
                   </span>
                   <span className="hidden sm:inline text-[10px] text-[#f2ede4]/55 truncate">
@@ -2478,12 +2783,24 @@ export default function JambudvipaViewer() {
                         moonPhaseSeqRef.current.mode = "manual";
                         setMoonPhaseUi((prev) => ({ ...prev, mode: "manual" }));
                       }
+                      if (eclipsePovRef.current.active) {
+                        eclipsePovRef.current.mode = "manual";
+                        setEclipsePovUi((prev) => ({ ...prev, mode: "manual" }));
+                      }
                     }}
                     title="Release 0° straight-up lock and look freely (or drag ≥ 8px)"
-                    className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-medium bg-sky-400/15 border border-sky-300/35 text-sky-200 hover:bg-sky-400/25 transition"
+                    className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[9.5px] font-medium border transition ${
+                      isSunZenithLocked
+                        ? "bg-amber-400/15 border-amber-300/35 text-amber-200 hover:bg-amber-400/25"
+                        : "bg-sky-400/15 border-sky-300/35 text-sky-200 hover:bg-sky-400/25"
+                    }`}
                   >
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-300 animate-pulse" />
-                    <span>0° Under {povZenithLock === "moon1" ? "☽1" : "☽2"}</span>
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full animate-pulse ${
+                        isSunZenithLocked ? "bg-amber-300" : "bg-sky-300"
+                      }`}
+                    />
+                    <span>0° Under {formatZenithLabel(povZenithLock)}</span>
                   </button>
                 ) : povGaze !== "none" ? (
                   <button
@@ -3606,6 +3923,119 @@ export default function JambudvipaViewer() {
               </div>
             )}
 
+            {/* Dedicated Eclipse Player (shown inside Bharata: Solar / Lunar Eclipse POV) */}
+            {eclipsePovUi.active && !moonPhaseUi.active && (
+              <div
+                className={`pointer-events-auto w-full max-w-[580px] bg-[#070b14]/92 backdrop-blur-xl border ${
+                  isSolarEcPov ? "border-amber-300/35" : "border-violet-300/35"
+                } rounded-2xl px-2.5 sm:px-3.5 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.7)] flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-[10.5px]`}
+              >
+                <div className="min-w-0 flex-1 px-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap tabular-nums">
+                    <button
+                      onClick={switchEclipseTwin}
+                      title={`Switch directly under ${isSolarEcPov ? "Sun" : "Moon"} ${
+                        eclipsePovUi.activeTwin === 0 ? 2 : 1
+                      }`}
+                      className={`px-1.5 py-0.2 rounded-md text-[9.5px] font-semibold border transition shrink-0 ${
+                        isSolarEcPov
+                          ? "bg-amber-400/18 border-amber-300/40 text-amber-200 hover:bg-amber-400/30"
+                          : "bg-violet-400/18 border-violet-300/40 text-violet-200 hover:bg-violet-400/30"
+                      }`}
+                    >
+                      {ecPovIcon}
+                      {eclipsePovUi.activeTwin + 1}
+                    </button>
+                    <span className="font-semibold text-[#f2ede4]">
+                      {isSolarEcPov ? "Sūryagrahaṇa" : "Candragrahaṇa"}
+                    </span>
+                    <span className="text-white/25">·</span>
+                    <span
+                      className={`truncate font-medium ${
+                        isSolarEcPov ? "text-amber-200/95" : "text-violet-200/95"
+                      }`}
+                    >
+                      {ecPovStatusLabel}
+                    </span>
+                  </div>
+                  <div className="text-[9.5px] text-[#f2ede4]/60 mt-0.5 flex items-center gap-2 truncate">
+                    {eclipsePovUi.mode === "locked" ? (
+                      <span className="truncate">
+                        0° straight up ({zenithBelowYUI} Y below) ·{" "}
+                        {isSolarEcPov ? "Ketu" : "Parva-Rāhu"} transit · Scroll zoom
+                      </span>
+                    ) : (
+                      <>
+                        <span>{playing ? "Free-look" : "Free-look · Paused"}</span>
+                        <button
+                          onClick={resumeEclipseLock}
+                          className={`px-1.5 py-0.2 rounded-md text-[9px] font-medium border transition ${
+                            isSolarEcPov
+                              ? "bg-amber-400/18 border-amber-300/40 text-amber-200 hover:bg-amber-400/30"
+                              : "bg-violet-400/18 border-violet-300/40 text-violet-200 hover:bg-violet-400/30"
+                          }`}
+                        >
+                          Re-lock 0° under {ecPovIcon}
+                          {eclipsePovUi.activeTwin + 1}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={replayEclipse}
+                    title="Rewind just before first contact and replay transit"
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg text-[9.5px] font-medium bg-white/8 border border-white/15 text-[#f2ede4]/90 hover:bg-white/15 hover:text-white transition"
+                  >
+                    <IconReset className="w-3 h-3" />
+                    <span>Replay</span>
+                  </button>
+
+                  {povRealSky && !fullBright && (
+                    <div className="flex items-center gap-1.5 pl-2 border-l border-white/12">
+                      <span className="text-[9.5px] text-[#f2ede4]/55">
+                        {isSolarEcPov ? "Ketu" : "Rāhu"}
+                      </span>
+                      <div className="flex items-center rounded-lg bg-white/5 border border-white/12 p-0.5 text-[9.5px]">
+                        <button
+                          onClick={() => setShowRahuRealSky(false)}
+                          title={`Real-life view: ${
+                            isSolarEcPov ? "Ketu" : "Parva-Rāhu"
+                          } blends with the live sky while occulting the ${
+                            isSolarEcPov ? "Sun" : "Moon"
+                          }`}
+                          className={`px-2 py-0.5 rounded-md transition ${
+                            !showRahuRealSky
+                              ? "bg-sky-400/22 text-sky-200 font-semibold"
+                              : "text-[#f2ede4]/55 hover:text-[#f2ede4]"
+                          }`}
+                        >
+                          Hidden
+                        </button>
+                        <button
+                          onClick={() => setShowRahuRealSky(true)}
+                          title={`Show the actual dark 3D ${
+                            isSolarEcPov ? "Ketu" : "Parva-Rāhu"
+                          } bowl`}
+                          className={`px-2 py-0.5 rounded-md transition ${
+                            showRahuRealSky
+                              ? isSolarEcPov
+                                ? "bg-amber-400/25 text-amber-200 font-semibold"
+                                : "bg-violet-400/25 text-violet-200 font-semibold"
+                              : "text-[#f2ede4]/55 hover:text-[#f2ede4]"
+                          }`}
+                        >
+                          Visible
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Main Dock Bar */}
             <div className="pointer-events-auto w-full bg-[#070b14]/84 backdrop-blur-xl border border-[#e5be73]/24 rounded-2xl px-3 sm:px-3.5 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] space-y-1.5">
               <div className="flex items-center justify-between gap-1.5 sm:gap-2">
@@ -3637,7 +4067,7 @@ export default function JambudvipaViewer() {
                     ))}
                   </div>
 
-                  {/* Compact speed popover on smaller screens (Real full row + 2 rows of 5) */}
+                  {/* Compact speed popover on smaller screens (3 even rows of 4 for 12 presets) */}
                   <div className="relative lg:hidden">
                     <button
                       onClick={() => {
@@ -3655,20 +4085,19 @@ export default function JambudvipaViewer() {
                       <IconChevron up={!speedMenuOpen} className="w-2.5 h-2.5 opacity-70" />
                     </button>
                     {speedMenuOpen && (
-                      <div className="absolute left-0 bottom-full mb-2 z-40 grid grid-cols-5 gap-1 w-60 bg-[#070b14]/95 backdrop-blur-xl border border-[#e5be73]/28 rounded-xl p-1.5 shadow-2xl">
+                      <div className="absolute left-0 bottom-full mb-2 z-40 grid grid-cols-4 gap-1 w-64 bg-[#070b14]/95 backdrop-blur-xl border border-[#e5be73]/28 rounded-xl p-1.5 shadow-2xl">
                         {SPEED_OPTIONS.map((sp) => (
                           <button
                             key={sp}
                             onClick={() => selectSpeed(sp)}
-                            className={`${
-                              sp === REALTIME_SPEED ? "col-span-5" : ""
-                            } py-1 rounded-lg text-[9.5px] tabular-nums transition ${
+                            title={sp === REALTIME_SPEED ? "Real-time (1s = 1s)" : undefined}
+                            className={`py-1 rounded-lg text-[9.5px] tabular-nums transition ${
                               speed === sp
                                 ? "bg-[#e5be73] text-[#070b14] font-semibold"
                                 : "text-[#f2ede4]/80 hover:bg-white/10"
                             }`}
                           >
-                            {sp === REALTIME_SPEED ? "Real (1s = 1s)" : `${sp}×`}
+                            {formatSpeed(sp)}
                           </button>
                         ))}
                       </div>

@@ -95,7 +95,7 @@ function createSolarShellMaterial(): THREE.ShaderMaterial {
         float grain = 0.5 + 0.25 * wave1 + 0.25 * wave2;
 
         float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-        float rim = pow(1.0 - ndotv, 1.65);
+        float rim = pow(max(1.0 - ndotv, 1e-4), 1.65);
 
         float bottomHeat = smoothstep(0.0, -0.85, p.y);
         vec3 deepAmber = vec3(0.98, 0.48, 0.05);
@@ -146,22 +146,23 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
   orbitsGroup.add(innerBoundRing, outerBoundRing, activeVithiRing);
 
   // 2. True Ardha-Golakara Hemisphere (radius = 1.0, height = 1.0 -> EXACT 1:2 thickness-to-diameter)
+  // High tessellation (128x64) keeps the solar limb smooth against Ketu under tight telescope zoom.
   const domeGeo = new THREE.SphereGeometry(
     1.0,
-    48,
-    28,
+    128,
+    64,
     0,
     Math.PI * 2,
     Math.PI * 0.5,
     Math.PI * 0.5
   );
-  const deckGeo = new THREE.CircleGeometry(0.992, 48);
-  const rimRingGeo = new THREE.TorusGeometry(0.985, 0.028, 10, 48);
-  const innerInlayGeo = new THREE.RingGeometry(0.46, 0.52, 40);
+  const deckGeo = new THREE.CircleGeometry(0.992, 128);
+  const rimRingGeo = new THREE.TorusGeometry(0.985, 0.028, 12, 128);
+  const innerInlayGeo = new THREE.RingGeometry(0.46, 0.52, 64);
 
   // Stylized Jeweled Upper-Deck Vimana Crown (Prakara, 4 Gopuras, 4 Dhvajas, Central Prasada/Jinamandira)
-  const prakaraGeo = new THREE.CylinderGeometry(0.91, 0.93, 0.085, 48, 1, true);
-  const prakaraCapGeo = new THREE.TorusGeometry(0.91, 0.018, 8, 48);
+  const prakaraGeo = new THREE.CylinderGeometry(0.91, 0.93, 0.085, 96, 1, true);
+  const prakaraCapGeo = new THREE.TorusGeometry(0.91, 0.018, 8, 96);
   const gopuraGeo = new THREE.BoxGeometry(0.16, 0.18, 0.10);
   const gopuraRoofGeo = new THREE.ConeGeometry(0.105, 0.10, 4);
   const dhvajaPoleGeo = new THREE.CylinderGeometry(0.008, 0.011, 0.28, 6);
@@ -202,8 +203,7 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
   const buildSunVimana = () => {
     const holder = new THREE.Group();
 
-    // Render after Rahu/Ketu's invisible depth mask (renderOrder = 1) so Ketu physically occludes
-    // the 3D hemisphere in Real-Life Hidden mode without painting any black pixels into the sky.
+    // Opaque incandescent dome; Ketu sits closer to ground observers and cleanly occludes via depth buffer
     const dome = new THREE.Mesh(domeGeo, shellMat);
     dome.renderOrder = 2;
     holder.add(dome);
@@ -353,11 +353,15 @@ export function createSolarSystem(scene: THREE.Scene): SolarSystemController {
       sun.crownGroup.visible = !belowInRealSky;
 
       if (belowInRealSky) {
-        // Pure 3D underside: hide top beacon and keep corona strictly proportional to actual 3D scale
+        // Keep daytime corona tight and faint so hidden Ketu never carves a grey hole during partial phases;
+        // bloom the luminous outer corona ring only as the eclipse approaches deep totality (> 80%).
+        const cover = 1.0 - vis;
+        const totalityBoost = THREE.MathUtils.smoothstep(cover, 0.80, 0.99);
+        const coronaScale = THREE.MathUtils.lerp(2.1, 5.2, totalityBoost);
         sun.beacon.visible = false;
         sun.corona.position.y = -0.35;
-        sun.corona.scale.set(4.5, 4.5, 1);
-        sun.coronaMat.opacity = 0.82 * closeGlowMul;
+        sun.corona.scale.set(coronaScale, coronaScale, 1);
+        sun.coronaMat.opacity = THREE.MathUtils.lerp(0.18 * vis, 0.78, totalityBoost);
         return;
       }
 
