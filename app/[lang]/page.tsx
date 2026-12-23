@@ -14,7 +14,8 @@ import {
   VolumeX, 
   Compass,
   BookOpenCheck,
-  ArrowUp
+  ArrowUp,
+  Globe
 } from "lucide-react";
 import DailyWisdom from "@/components/DailyWisdom";
 import { getTodaysQuote } from "@/lib/quoteService";
@@ -29,6 +30,7 @@ const translations = {
     c3_title: "Wheel of Time", c3_sub: "The Cosmic Cycle",
     c4_title: "Soul & Karma", c4_sub: "The Physics of Soul",
     c5_title: "Resources Hub", c5_sub: "Download Notes & PDFs",
+    jambudvipaCta: "Explore Jambudvipa 3D",
     soundOn: "Sound Enabled",
     soundOff: "Sound Muted",
     shastraTitle: "Archival Digambar Inscription",
@@ -45,6 +47,7 @@ const translations = {
     c3_title: "कालचक्र", c3_sub: "समय का चक्र",
     c4_title: "आत्मा और कर्म", c4_sub: "कर्म सिद्धांत",
     c5_title: "संसाधन केंद्र", c5_sub: "नोट्स डाउनलोड करें",
+    jambudvipaCta: "जम्बूद्वीप 3D देखें",
     soundOn: "ध्वनि सक्रिय",
     soundOff: "ध्वनि म्यूट",
     shastraTitle: "प्रामाणिक दिगंबर शिलालेख",
@@ -61,6 +64,7 @@ const translations = {
     c3_title: "ಕಾಲಚಕ್ರ", c3_sub: "ವಿಶ್ವದ ಚಕ್ರ",
     c4_title: "ಆತ್ಮ ಮತ್ತು ಕರ್ಮ", c4_sub: "ಆತ್ಮದ ವಿಜ್ಞಾನ",
     c5_title: "ಸಂಪನ್ಮೂಲಗಳು", c5_sub: "ಟಿಪ್ಪಣಿಗಳನ್ನು ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ",
+    jambudvipaCta: "ಜಂಬೂದ್ವೀಪ 3D ನೋಡಿ",
     soundOn: "ಧ್ವನಿ ಸಕ್ರಿಯ",
     soundOff: "ಧ್ವನಿ ಮೌನ",
     shastraTitle: "ದಿನದ ಶಾಸ್ತ್ರ ಶಾಸನ",
@@ -316,10 +320,27 @@ export default function Home({ params }: { params: Promise<{ lang: string }> }) 
             initial={{ opacity: 0, y: 15 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...springTransition, delay: 0.1 }}
-            className={`text-base sm:text-lg md:text-xl font-serif text-gray-600 dark:text-gray-400 max-w-2xl text-center mb-10 px-4 ${isIndic ? 'leading-loose' : 'leading-relaxed'}`}
+            className={`text-base sm:text-lg md:text-xl font-serif text-gray-600 dark:text-gray-400 max-w-2xl text-center mb-6 px-4 ${isIndic ? 'leading-loose' : 'leading-relaxed'}`}
           >
             {t.subtitle}
           </motion.p>
+
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...springTransition, delay: 0.12 }}
+            className="mb-10"
+          >
+            <Link
+              href={`/${lang}/jambudvipa`}
+              onClick={() => handleInteraction("mechanical", "medium")}
+              className="group inline-flex items-center gap-2.5 px-6 py-3 rounded-full bg-amber-500 hover:bg-amber-400 text-black font-bold text-sm sm:text-base tracking-wide shadow-lg shadow-amber-500/20 hover:shadow-amber-500/30 transition-all"
+            >
+              <Globe size={18} className="group-hover:rotate-12 transition-transform" />
+              <span>{t.jambudvipaCta}</span>
+              <ArrowRight size={16} className="group-hover:translate-x-1 transition-transform" />
+            </Link>
+          </motion.div>
 
           {/* Grid - Highly Prominent, Directly underneath the Hero header */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 w-full max-w-4xl px-2 mb-16 relative z-10">
