@@ -200,7 +200,7 @@ export function createStarSystem(scene: THREE.Scene): StarSystemController {
         float angSoftIn = max(0.22, 4.0 / rFade);
         float angSoftOut = max(0.11, 2.0 / rFade);
         float rawDay = max(0.0, 1.0 - smoothstep(uHalfDayRad - angSoftIn, uHalfDayRad + angSoftOut, minAng));
-        float sunLand = pow(rawDay, 1.45) * uSunActive;
+        float sunLand = rawDay > 0.0 ? pow(rawDay, 1.45) * uSunActive : 0.0;
 
         float isBhogaNS = clamp(
           smoothstep(46.29, 46.35, az) * (1.0 - smoothstep(48.39, 48.45, az)) +
@@ -256,7 +256,8 @@ export function createStarSystem(scene: THREE.Scene): StarSystemController {
         if (d > 0.5) discard;
 
         float core = 1.0 - smoothstep(0.0, 0.24, d);
-        float halo = pow(1.0 - d * 2.0, 2.2) * 0.65;
+        float edge = max(1.0 - d * 2.0, 0.0);
+        float halo = edge > 0.0 ? pow(edge, 2.2) * 0.65 : 0.0;
         float alpha = clamp(core + halo, 0.0, 1.0) * vAlpha;
 
         vec3 col = mix(vColor, vec3(0.98, 0.99, 1.0), core * 0.65);
@@ -323,14 +324,16 @@ export function createStarSystem(scene: THREE.Scene): StarSystemController {
         vec2 offset = (rnd2 - 0.5) * 0.60; // Leaves 0.20 margin so halos never clip cell edges
         float d = length(f - offset);
 
-        float baseR = mix(0.014, 0.044, pow(rnd.y, 2.3));
+        float rndY = max(rnd.y, 1e-4);
+        float baseR = mix(0.014, 0.044, pow(rndY, 2.3));
         float r = min(baseR * (0.55 + dist * scale * 0.012), 0.065);
         if (d > r * 3.0) return vec3(0.0);
 
         float core = 1.0 - smoothstep(0.0, r, d);
-        float halo = pow(max(0.0, 1.0 - d / (r * 3.0)), 2.6) * 0.36;
+        float haloEdge = max(0.0, 1.0 - d / (r * 3.0));
+        float halo = haloEdge > 0.0 ? pow(haloEdge, 2.6) * 0.36 : 0.0;
         float twinkle = 0.80 + 0.20 * sin(time * (0.9 + rnd.y * 1.5) + rnd2.x * 6.28318);
-        float lum = 0.24 + pow(rnd.y, 1.8) * 0.76;
+        float lum = 0.24 + pow(rndY, 1.8) * 0.76;
 
         // Smooth distance roll-off prevents grazing-angle aliasing near the horizon
         float cellFade = 1.0 - smoothstep(4.5, 14.5, dist * scale * 0.16);
@@ -354,7 +357,7 @@ export function createStarSystem(scene: THREE.Scene): StarSystemController {
         float rLocal = length(vLocalXZ);
         float edgeFade =
           smoothstep(${STAR_INNER_R.toFixed(4)}, ${(STAR_INNER_R + 0.12).toFixed(4)}, rLocal) *
-          smoothstep(${STAR_OUTER_R.toFixed(4)}, ${(STAR_OUTER_R - 0.12).toFixed(4)}, rLocal);
+          (1.0 - smoothstep(${(STAR_OUTER_R - 0.12).toFixed(4)}, ${STAR_OUTER_R.toFixed(4)}, rLocal));
         if (edgeFade < 0.005) discard;
 
         // Exact Nabhigiri cutouts matching the Points layer
@@ -383,7 +386,7 @@ export function createStarSystem(scene: THREE.Scene): StarSystemController {
         );
         float rFade = max(rXZ, 10.0);
         float rawDay = max(0.0, 1.0 - smoothstep(uHalfDayRad - max(0.22, 4.0 / rFade), uHalfDayRad + max(0.11, 2.0 / rFade), minAng));
-        float sunLand = pow(rawDay, 1.45) * uSunActive;
+        float sunLand = rawDay > 0.0 ? pow(rawDay, 1.45) * uSunActive : 0.0;
 
         float ax = abs(vWorldXZ.x);
         float az = abs(vWorldXZ.y);
